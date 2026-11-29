@@ -52,9 +52,15 @@ class Settings(BaseSettings):
     qdrant_policy_collection: str = "vericlaim_policies"
 
     # Policy Hybrid RAG (Local Embeddings & Cross-Encoder Reranker)
+    use_api_embeddings: bool = False
+    gemini_embedding_model: str = "gemini-embedding-001"
+    api_embedding_dimensions: int = 384
     embedding_model_name: str = "sentence-transformers/all-MiniLM-L6-v2"
     reranker_model_name: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
     policy_rrf_k: int = 60
+
+    # Background Worker Execution
+    inline_background_worker: bool = False
 
     # Neo4j
     neo4j_user: str = "neo4j"
