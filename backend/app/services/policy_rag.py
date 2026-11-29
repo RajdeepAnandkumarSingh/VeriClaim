@@ -11,6 +11,10 @@ from rank_bm25 import BM25Okapi
 
 from app.core.config import Settings, get_settings
 from app.schemas.extraction import PolicyChunk, PolicyClauseHit, PolicyIndexResult
+from app.services.embeddings import (
+    encode_texts_api_or_hash_sync,
+    lightweight_rerank_pairs_sync,
+)
 from app.services.routing_cache import SemanticPolicyCache
 
 _SECTION_HEADING_PATTERN = re.compile(
@@ -413,11 +417,17 @@ class PolicyRagService:
         return self._reranker_model
 
     def _encode_texts_sync(self, texts: list[str]) -> list[list[float]]:
+        if self._settings.use_api_embeddings:
+            return encode_texts_api_or_hash_sync(texts, settings=self._settings)
+
         model = self._get_embedding_model_sync()
         raw = model.encode(texts, normalize_embeddings=True)
         return _to_float_vectors(raw)
 
     def _rerank_pairs_sync(self, pairs: list[tuple[str, str]]) -> list[float]:
+        if self._settings.use_api_embeddings:
+            return lightweight_rerank_pairs_sync(pairs, settings=self._settings)
+
         model = self._get_reranker_model_sync()
         raw = model.predict(pairs)
         return _to_float_scores(raw)

@@ -6,6 +6,7 @@ import pymupdf
 import pytest
 from qdrant_client import AsyncQdrantClient
 
+import app.services.policy_rag as policy_rag_module
 from app.core.config import Settings
 from app.schemas.extraction import PolicyClauseHit
 from app.services.policy_rag import (
@@ -164,6 +165,56 @@ def test_reciprocal_rank_fusion_and_lexical_tokenizer() -> None:
     assert math.isclose(score_map["chunk-a"], (1.0 / 61.0) + (1.0 / 63.0))
     assert math.isclose(score_map["chunk-b"], (1.0 / 62.0) + (1.0 / 61.0))
     assert fused[0][0] == "chunk-b"
+
+
+@pytest.mark.asyncio
+async def test_api_embedding_mode_skips_local_models(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = Settings(
+        _env_file=None,
+        use_api_embeddings=True,
+        api_embedding_dimensions=2,
+        semantic_cache_enabled=False,
+    )
+    qdrant_client = AsyncQdrantClient(location=":memory:")
+    service = PolicyRagService(settings=settings, qdrant_client=qdrant_client)
+    encoded_settings: list[Settings] = []
+    reranked_settings: list[Settings] = []
+
+    def fake_encode(texts: list[str], *, settings: Settings) -> list[list[float]]:
+        encoded_settings.append(settings)
+        return [[1.0, 0.0] for _ in texts]
+
+    def fake_rerank(
+        pairs: list[tuple[str, str]], *, settings: Settings
+    ) -> list[float]:
+        reranked_settings.append(settings)
+        return [0.5 for _ in pairs]
+
+    def fail_local_load(_model_name: str) -> object:
+        pytest.fail("API embedding mode must not load local transformer models.")
+
+    monkeypatch.setattr(
+        policy_rag_module, "encode_texts_api_or_hash_sync", fake_encode
+    )
+    monkeypatch.setattr(
+        policy_rag_module, "lightweight_rerank_pairs_sync", fake_rerank
+    )
+    monkeypatch.setattr(
+        policy_rag_module, "_load_sentence_transformer_sync", fail_local_load
+    )
+    monkeypatch.setattr(
+        policy_rag_module, "_load_cross_encoder_sync", fail_local_load
+    )
+
+    try:
+        assert service._encode_texts_sync(["policy clause"]) == [[1.0, 0.0]]
+        assert service._rerank_pairs_sync([("query", "clause")]) == [0.5]
+        assert encoded_settings == [settings]
+        assert reranked_settings == [settings]
+    finally:
+        await qdrant_client.close()
 
 
 @pytest.mark.asyncio

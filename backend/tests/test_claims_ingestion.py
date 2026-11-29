@@ -5,11 +5,13 @@ from uuid import uuid4
 
 import imagehash
 import pytest
+from fastapi import BackgroundTasks
 from httpx import ASGITransport, AsyncClient
 from PIL import Image
 from sqlalchemy import delete
 
-from app.core.config import get_settings
+import app.api.claims as claims_api
+from app.core.config import Settings, get_settings
 from app.core.database import get_session_factory, init_db
 from app.main import app, lifespan
 from app.models.claim import Claim
@@ -41,6 +43,49 @@ def test_settings_loads_from_env() -> None:
     assert settings.minio_bucket == "vericlaim-evidence"
     assert settings.qdrant_url.startswith("http://")
     assert settings.neo4j_bolt_url.startswith("bolt://")
+
+
+@pytest.mark.asyncio
+async def test_storage_skips_bucket_probe_for_configured_s3_endpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cloud S3 buckets are provisioned externally and should not be probed at startup."""
+    storage = StorageService(
+        settings=Settings(
+            _env_file=None,
+            s3_endpoint_url="https://project.storage.supabase.co/storage/v1/s3",
+        )
+    )
+
+    def fail_if_client_is_opened(**_kwargs: object) -> None:
+        pytest.fail("Configured S3 endpoints must skip bucket probing.")
+
+    monkeypatch.setattr(storage._session, "client", fail_if_client_is_opened)
+    await storage.ensure_bucket_exists()
+
+
+@pytest.mark.asyncio
+async def test_inline_worker_schedules_pipeline_without_celery(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    claim_id = uuid4()
+    processed_claim_ids: list[str] = []
+
+    def process_inline(claim_id: str) -> None:
+        processed_claim_ids.append(claim_id)
+
+    monkeypatch.setattr(claims_api, "process_claim_packet", process_inline)
+    background_tasks = BackgroundTasks()
+    task_id = await claims_api._schedule_claim_processing(
+        claim_id,
+        background_tasks=background_tasks,
+        settings=Settings(_env_file=None, inline_background_worker=True),
+    )
+
+    assert task_id
+    assert processed_claim_ids == []
+    await background_tasks()
+    assert processed_claim_ids == [str(claim_id)]
 
 
 @pytest.mark.asyncio

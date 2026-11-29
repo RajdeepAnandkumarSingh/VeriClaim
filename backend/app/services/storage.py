@@ -58,7 +58,10 @@ class StorageService:
         }
 
     async def ensure_bucket_exists(self) -> None:
-        """Verify the target MinIO bucket exists, creating it if absent."""
+        """Verify or create the local MinIO bucket; cloud S3 buckets are pre-created."""
+        if self._settings.s3_endpoint_url.strip():
+            return
+
         async with self._session.client(**self._client_kwargs()) as s3:
             try:
                 await s3.head_bucket(Bucket=self.bucket)

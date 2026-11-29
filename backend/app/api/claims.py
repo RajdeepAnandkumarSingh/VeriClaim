@@ -2,9 +2,18 @@ import asyncio
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    UploadFile,
+    status,
+)
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 from sqlalchemy import select
@@ -16,6 +25,7 @@ from app.agents.claim_graph import (
     create_claim_graph,
     open_postgres_checkpointer,
 )
+from app.core.config import Settings, get_settings
 from app.core.database import get_db_session
 from app.models.claim import Claim, EvidenceItem
 from app.schemas.agent import EvidenceInvestigationReport, HumanReviewDecision
@@ -53,6 +63,23 @@ async def get_hitl_graph() -> AsyncIterator[CompiledStateGraph]:
         yield graph
 
 
+async def _schedule_claim_processing(
+    claim_id: UUID,
+    *,
+    background_tasks: BackgroundTasks,
+    settings: Settings,
+) -> str:
+    """Run claim processing inline or publish it to Celery according to settings."""
+    claim_id_str = str(claim_id)
+    if settings.inline_background_worker:
+        task_id = str(uuid4())
+        background_tasks.add_task(process_claim_packet, claim_id_str)
+        return task_id
+
+    task_result = await asyncio.to_thread(process_claim_packet.delay, claim_id_str)
+    return str(task_result.id)
+
+
 @router.post(
     "",
     status_code=status.HTTP_201_CREATED,
@@ -60,6 +87,7 @@ async def get_hitl_graph() -> AsyncIterator[CompiledStateGraph]:
 )
 async def create_claim(
     domain: Annotated[ClaimDomain, Form(...)],
+    background_tasks: BackgroundTasks,
     claimant_id: Annotated[str | None, Form()] = None,
     policy_start_date: Annotated[str | None, Form()] = None,
     damage_photo: Annotated[UploadFile | None, File()] = None,
@@ -68,8 +96,9 @@ async def create_claim(
     policy_pdf: Annotated[UploadFile | None, File()] = None,
     session: AsyncSession = Depends(get_db_session),
     storage: StorageService = Depends(get_storage_service),
+    settings: Settings = Depends(get_settings),
 ) -> ClaimStatusResponse:
-    """Ingest a claim packet, persist artifacts in MinIO and Postgres, and queue extraction."""
+    """Ingest a claim packet, persist artifacts, and schedule claim processing."""
     upload_slots: list[tuple[ArtifactType, UploadFile | None]] = [
         (ArtifactType.DAMAGE_PHOTO, damage_photo),
         (ArtifactType.INVOICE_BILL, invoice_bill),
@@ -144,8 +173,11 @@ async def create_claim(
 
     await session.commit()
 
-    task_result = await asyncio.to_thread(process_claim_packet.delay, str(claim.id))
-    claim.task_id = str(task_result.id)
+    claim.task_id = await _schedule_claim_processing(
+        claim.id,
+        background_tasks=background_tasks,
+        settings=settings,
+    )
     await session.commit()
 
     persisted_claim = await session.scalar(
