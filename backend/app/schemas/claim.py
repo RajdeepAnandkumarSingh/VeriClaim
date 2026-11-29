@@ -1,0 +1,170 @@
+from datetime import datetime
+from typing import Literal
+from uuid import UUID
+
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
+
+# Import shared enums from dedicated module (breaks claim ↔ agent circular import)
+from app.schemas.enums import ArtifactType, ClaimDomain, ClaimStatus
+from app.schemas.agent import EvidenceInvestigationReport
+from app.schemas.extraction import (
+    ContradictionFinding,
+    ContradictionReport,
+    UnifiedClaimFacts,
+)
+from app.schemas.mcp_tools import DeterministicPayoutResponse
+
+# Re-export enums so existing consumers can still do:
+#   from app.schemas.claim import ClaimDomain, ClaimStatus, ArtifactType
+__all__ = [
+    "ArtifactType",
+    "ClaimDomain",
+    "ClaimStatus",
+    "StoredArtifactResult",
+    "EvidenceArtifactResponse",
+    "ClaimStatusResponse",
+    "ClaimProcessingResult",
+    "AdjusterDecisionRequest",
+    "ReviewQueueItem",
+    "ReviewQueueResponse",
+    "HealthResponse",
+]
+
+
+class StoredArtifactResult(BaseModel):
+    """Result contract returned after uploading an artifact to object storage."""
+
+    model_config = ConfigDict(frozen=True)
+
+    artifact_type: ArtifactType
+    original_filename: str
+    content_type: str
+    size_bytes: int = Field(ge=0)
+    bucket: str
+    object_key: str
+    sha256_checksum: str = Field(min_length=64, max_length=64)
+    perceptual_hash: str | None = None
+
+
+class EvidenceArtifactResponse(BaseModel):
+    """API response schema for a persisted evidence artifact."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    claim_id: UUID
+    artifact_type: ArtifactType
+    original_filename: str
+    content_type: str
+    size_bytes: int = Field(ge=0)
+    bucket: str
+    object_key: str
+    sha256_checksum: str = Field(min_length=64, max_length=64)
+    perceptual_hash: str | None = None
+    created_at: datetime
+
+
+class ClaimStatusResponse(BaseModel):
+    """API response schema for a claim and its uploaded evidence items."""
+
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
+    claim_id: UUID = Field(validation_alias=AliasChoices("claim_id", "id"))
+    domain: ClaimDomain
+    status: ClaimStatus
+    task_id: str | None = None
+    claimant_id: str | None = None
+    policy_start_date: str | None = None
+    artifacts: list[EvidenceArtifactResponse] = Field(default_factory=list)
+    unified_facts: UnifiedClaimFacts | None = None
+    contradiction_report: ContradictionReport | None = None
+    fraud_score: float | None = Field(default=None, ge=0.0, le=1.0)
+    payout_breakdown: DeterministicPayoutResponse | None = None
+    investigation_report: EvidenceInvestigationReport | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ClaimProcessingResult(BaseModel):
+    """Structured output contract for the Celery claim-packet worker."""
+
+    model_config = ConfigDict(frozen=True)
+
+    claim_id: UUID
+    previous_status: ClaimStatus
+    status: ClaimStatus
+    transitions: list[ClaimStatus]
+    unified_facts: UnifiedClaimFacts | None = None
+    contradiction_report: ContradictionReport | None = None
+    fraud_score: float | None = Field(default=None, ge=0.0, le=1.0)
+    payout_breakdown: DeterministicPayoutResponse | None = None
+    investigation_report: EvidenceInvestigationReport | None = None
+    requires_human_review: bool = False
+    warnings: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _default_requires_human_review(self) -> "ClaimProcessingResult":
+        """Default requires_human_review from status when not explicitly provided."""
+        if "requires_human_review" not in self.model_fields_set:
+            object.__setattr__(
+                self,
+                "requires_human_review",
+                self.status == ClaimStatus.AWAITING_HUMAN_REVIEW,
+            )
+        return self
+
+
+class AdjusterDecisionRequest(BaseModel):
+    """Request payload submitted by a human adjuster to resume a paused HITL claim."""
+
+    model_config = ConfigDict(frozen=True)
+
+    decision: Literal["APPROVED", "REJECTED", "OVERRIDDEN"]
+    adjusted_amount: float | None = Field(default=None, ge=0.0)
+    reviewer_notes: str = ""
+    reviewer_id: str = "adjuster-01"
+
+    @model_validator(mode="after")
+    def _overridden_requires_amount(self) -> "AdjusterDecisionRequest":
+        """OVERRIDDEN decisions must supply a non-None adjusted_amount."""
+        if self.decision == "OVERRIDDEN" and self.adjusted_amount is None:
+            raise ValueError(
+                "adjusted_amount is required when decision is OVERRIDDEN"
+            )
+        return self
+
+
+class ReviewQueueItem(BaseModel):
+    """Claim item paused at AWAITING_HUMAN_REVIEW in the adjuster review queue."""
+
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
+    claim_id: UUID = Field(validation_alias=AliasChoices("claim_id", "id"))
+    domain: ClaimDomain
+    status: ClaimStatus
+    claimant_id: str | None = None
+    artifacts: list[EvidenceArtifactResponse] = Field(default_factory=list)
+    unified_facts: UnifiedClaimFacts | None = None
+    contradictions: list[ContradictionFinding] = Field(default_factory=list)
+    contradiction_report: ContradictionReport | None = None
+    fraud_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    payout_breakdown: DeterministicPayoutResponse | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ReviewQueueResponse(BaseModel):
+    """Response schema for GET /api/v1/claims/review-queue."""
+
+    model_config = ConfigDict(frozen=True)
+
+    items: list[ReviewQueueItem] = Field(default_factory=list)
+    total: int = Field(ge=0)
+
+
+class HealthResponse(BaseModel):
+    """API health check response schema."""
+
+    model_config = ConfigDict(frozen=True)
+
+    status: Literal["ok"] = "ok"

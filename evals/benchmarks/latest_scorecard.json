@@ -1,0 +1,45 @@
+{
+  "dataset_version": "1.0.0",
+  "total_cases": 30,
+  "generated_at_utc": "2026-11-28T20:13:18.539809+00:00",
+  "extraction": {
+    "total_cases": 30,
+    "field_precision": 1.0,
+    "field_recall": 1.0,
+    "invoice_total_exact_match_rate": 1.0,
+    "invoice_date_exact_match_rate": 1.0,
+    "line_item_cer": 0.0
+  },
+  "retrieval": {
+    "hit_rate_at_3": 1.0,
+    "mrr": 1.0,
+    "ragas_faithfulness": 1.0,
+    "ragas_context_recall": 0.7369,
+    "scorer_mode": "offline_deterministic"
+  },
+  "fraud_payout": {
+    "true_positives": 18,
+    "false_positives": 0,
+    "true_negatives": 12,
+    "false_negatives": 0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1_score": 1.0,
+    "false_positive_rate": 0.0,
+    "payout_mae": 0.0
+  },
+  "latency_cost": {
+    "extraction_p50_ms": 27.174,
+    "extraction_p95_ms": 35.768,
+    "rag_neo4j_p50_ms": 3.846,
+    "rag_neo4j_p95_ms": 6.318,
+    "langgraph_audit_p50_ms": 27.879,
+    "langgraph_audit_p95_ms": 43.649,
+    "end_to_end_p50_ms": 61.972,
+    "end_to_end_p95_ms": 77.1,
+    "estimated_cost_per_claim_usd": 0.00278,
+    "local_slm_share": 0.4
+  },
+  "gates_passed": true,
+  "gate_failures": []
+}

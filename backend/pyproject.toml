@@ -1,0 +1,51 @@
+[project]
+name = "backend"
+version = "0.1.0"
+description = "VeriClaim backend application"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "aioboto3>=15.5.0",
+    "alembic>=1.20.1",
+    "anthropic>=2.14.0",
+    "asyncpg>=0.32.0",
+    "bleach>=6.4.0",
+    "boto3>=1.40.0",
+    "celery>=5.7.0",
+    "datasets>=5.2.0",
+    "fastapi>=0.165.0",
+    "faster-whisper>=1.2.1",
+    "google-genai>=3.6.1",
+    "httpx>=0.29.0",
+    "imagehash>=4.3.2",
+    "langchain-core>=1.8.5",
+    "langfuse>=5.2.0",
+    "langgraph>=1.2.24",
+    "langgraph-checkpoint-postgres>=3.2.1",
+    "mcp>=2.3.0",
+    "neo4j>=6.4.1",
+    "numpy>=2.4.6",
+    "openai>=3.60.0",
+    "pdfplumber>=0.11.11",
+    "pillow>=13.0.0",
+    "prometheus-fastapi-instrumentator>=8.1.0",
+    "psycopg[binary]>=3.3.9",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.3",
+    "pymupdf>=2.2",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "python-multipart>=0.0.34",
+    "qdrant-client>=1.20.0",
+    "ragas>=0.4.4",
+    "rank-bm25>=0.2.2",
+    "redis>=8.2.0",
+    "sentence-transformers>=6.3.0",
+    "sqlalchemy[asyncio]>=2.1.9",
+    "uvicorn[standard]>=0.54.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
