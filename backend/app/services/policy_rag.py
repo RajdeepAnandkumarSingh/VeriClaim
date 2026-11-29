@@ -344,7 +344,12 @@ def _bm25_search_sync(
 
 
 class PolicyRagService:
-    """Page-aware Hybrid RAG service combining Qdrant dense vectors, BM25, RRF, and Cross-Encoder reranking."""
+    """Page-aware Hybrid RAG service combining Qdrant dense vectors, BM25, RRF, and Cross-Encoder reranking.
+
+    Prefers ``QDRANT_URL`` + ``QDRANT_API_KEY`` when ``QDRANT_URL`` is set
+    (Qdrant Cloud), falling back to ``QDRANT_HOST:QDRANT_HTTP_PORT`` for local
+    Docker.
+    """
 
     def __init__(
         self,
@@ -357,7 +362,15 @@ class PolicyRagService:
     ) -> None:
         self._settings = settings or get_settings()
         self._owns_qdrant_client = qdrant_client is None
-        self._qdrant = qdrant_client or AsyncQdrantClient(url=self._settings.qdrant_url)
+        if qdrant_client is not None:
+            self._qdrant = qdrant_client
+        elif self._settings.qdrant_cloud_url.strip():
+            self._qdrant = AsyncQdrantClient(
+                url=self._settings.qdrant_url,
+                api_key=self._settings.qdrant_api_key.strip() or None,
+            )
+        else:
+            self._qdrant = AsyncQdrantClient(url=self._settings.qdrant_url)
         self._collection_name = self._settings.qdrant_policy_collection
         self._embedding_model = embedding_model
         self._reranker_model = reranker_model

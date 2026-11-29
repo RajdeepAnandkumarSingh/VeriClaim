@@ -27,7 +27,12 @@ def _is_image_artifact(artifact_type: ArtifactType, content_type: str) -> bool:
 
 
 class StorageService:
-    """Async MinIO/S3 object storage service with cryptographic and perceptual hashing."""
+    """Async S3-compatible object storage service with cryptographic and perceptual hashing.
+
+    Prefers ``S3_ENDPOINT_URL`` / ``S3_ACCESS_KEY`` / ``S3_SECRET_KEY`` /
+    ``S3_BUCKET`` when set (e.g. Supabase S3), falling back to the ``MINIO_*``
+    variables for local Docker development.
+    """
 
     def __init__(self, settings: Settings | None = None) -> None:
         self._settings = settings or get_settings()
@@ -39,16 +44,16 @@ class StorageService:
 
     @property
     def bucket(self) -> str:
-        """Return the configured evidence bucket name."""
-        return self._settings.minio_bucket
+        """Return the configured evidence bucket name (cloud-first)."""
+        return self._settings.resolved_s3_bucket
 
     def _client_kwargs(self) -> dict[str, object]:
         return {
             "service_name": "s3",
-            "endpoint_url": self._settings.minio_endpoint,
-            "aws_access_key_id": self._settings.minio_root_user,
-            "aws_secret_access_key": self._settings.minio_root_password,
-            "region_name": self._settings.minio_region,
+            "endpoint_url": self._settings.resolved_s3_endpoint,
+            "aws_access_key_id": self._settings.resolved_s3_access_key,
+            "aws_secret_access_key": self._settings.resolved_s3_secret_key,
+            "region_name": self._settings.resolved_s3_region,
             "config": self._boto_config,
         }
 

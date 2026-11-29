@@ -1,3 +1,5 @@
+import json
+import re
 from functools import lru_cache
 from pathlib import Path
 
@@ -15,6 +17,7 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
+        populate_by_name=True,
     )
 
     # Application
@@ -22,21 +25,31 @@ class Settings(BaseSettings):
     app_version: str = "0.1.0"
     api_v1_prefix: str = "/api/v1"
 
-    # PostgreSQL
+    # ── PostgreSQL ────────────────────────────────────────────────────────
+    # Cloud-first: DATABASE_URL takes precedence when set.
+    database_url: str = Field(default="")
     postgres_user: str = "vericlaim"
     postgres_password: str = Field(default="")
     postgres_db: str = "vericlaim_db"
     postgres_host: str = "localhost"
     postgres_port: int = 5432
 
-    # Redis / Celery
+    # ── Redis / Celery ────────────────────────────────────────────────────
+    # Cloud-first: REDIS_URL takes precedence when set (supports rediss:// for TLS).
+    redis_url_override: str = Field(default="", alias="REDIS_URL")
     redis_host: str = "localhost"
     redis_port: int = 6379
     redis_db: int = 0
     celery_broker_db: int = 0
     celery_result_db: int = 1
 
-    # MinIO / S3
+    # ── S3 / MinIO ────────────────────────────────────────────────────────
+    # Cloud-first: S3_ENDPOINT_URL + S3_ACCESS_KEY + S3_SECRET_KEY when set.
+    s3_endpoint_url: str = Field(default="")
+    s3_access_key: str = Field(default="")
+    s3_secret_key: str = Field(default="")
+    s3_bucket: str = Field(default="")
+    s3_region: str = "us-east-1"
     minio_root_user: str = "minioadmin"
     minio_root_password: str = Field(default="")
     minio_endpoint: str = "http://localhost:9000"
@@ -45,11 +58,23 @@ class Settings(BaseSettings):
     minio_bucket: str = "vericlaim-evidence"
     minio_region: str = "us-east-1"
 
-    # Qdrant
+    # ── Qdrant ────────────────────────────────────────────────────────────
+    # Cloud-first: QDRANT_URL + QDRANT_API_KEY when QDRANT_URL is set.
+    qdrant_cloud_url: str = Field(default="", alias="QDRANT_URL")
+    qdrant_api_key: str = Field(default="")
     qdrant_host: str = "localhost"
     qdrant_http_port: int = 6333
     qdrant_grpc_port: int = 6334
     qdrant_policy_collection: str = "vericlaim_policies"
+
+    # ── Neo4j ─────────────────────────────────────────────────────────────
+    # Cloud-first: NEO4J_URI when set (supports neo4j+s:// for AuraDB).
+    neo4j_uri: str = Field(default="")
+    neo4j_user: str = "neo4j"
+    neo4j_password: str = Field(default="")
+    neo4j_host: str = "localhost"
+    neo4j_http_port: int = 7474
+    neo4j_bolt_port: int = 7687
 
     # Policy Hybrid RAG (Local Embeddings & Cross-Encoder Reranker)
     use_api_embeddings: bool = False
@@ -61,13 +86,6 @@ class Settings(BaseSettings):
 
     # Background Worker Execution
     inline_background_worker: bool = False
-
-    # Neo4j
-    neo4j_user: str = "neo4j"
-    neo4j_password: str = Field(default="")
-    neo4j_host: str = "localhost"
-    neo4j_http_port: int = 7474
-    neo4j_bolt_port: int = 7687
 
     # Multimodal Extraction / LLMs / Local Whisper / Routing & Semantic Cache
     gemini_api_key: str = Field(default="")
@@ -87,9 +105,22 @@ class Settings(BaseSettings):
     whisper_device: str = "cpu"
     whisper_compute_type: str = "int8"
 
+    # CORS
+    cors_origins: str = Field(default="")
+
+    # ── Resolved Properties ───────────────────────────────────────────────
+
     @property
     def postgres_async_dsn(self) -> str:
-        """Return the async SQLAlchemy PostgreSQL connection DSN."""
+        """Return the async SQLAlchemy PostgreSQL connection DSN.
+
+        Prefers DATABASE_URL when set, rewriting the scheme for asyncpg.
+        """
+        if self.database_url.strip():
+            raw = self.database_url.strip()
+            # Rewrite postgres:// or postgresql:// to postgresql+asyncpg://
+            dsn = re.sub(r"^postgres(ql)?://", "postgresql+asyncpg://", raw)
+            return dsn
         return (
             f"postgresql+asyncpg://{self.postgres_user}:{self.postgres_password}"
             f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
@@ -97,36 +128,137 @@ class Settings(BaseSettings):
 
     @property
     def postgres_psycopg_dsn(self) -> str:
-        """Return the psycopg PostgreSQL connection DSN for LangGraph checkpointing."""
+        """Return the psycopg PostgreSQL connection DSN for LangGraph checkpointing.
+
+        Prefers DATABASE_URL when set, rewriting the scheme to plain postgresql://.
+        """
+        if self.database_url.strip():
+            raw = self.database_url.strip()
+            dsn = re.sub(r"^postgres(ql)?(\+[a-z0-9]+)?://", "postgresql://", raw)
+            return dsn
         return (
             f"postgresql://{self.postgres_user}:{self.postgres_password}"
             f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
         )
 
     @property
+    def uses_pgbouncer(self) -> bool:
+        """Detect Neon-style pooler hosts that require statement_cache_size=0."""
+        dsn = self.postgres_async_dsn
+        return "-pooler." in dsn or "-pooler:" in dsn
+
+    @property
     def redis_url(self) -> str:
-        """Return the default Redis connection URL."""
+        """Return the Redis connection URL.
+
+        Prefers REDIS_URL when set (supports ``rediss://`` TLS for Upstash).
+        """
+        if self.redis_url_override.strip():
+            return self.redis_url_override.strip()
         return f"redis://{self.redis_host}:{self.redis_port}/{self.redis_db}"
 
     @property
     def celery_broker_url(self) -> str:
-        """Return the Celery broker Redis URL."""
+        """Return the Celery broker Redis URL.
+
+        Preserve REDIS_URL exactly so TLS, credentials, query parameters, and
+        any provider-selected database path remain intact.
+        """
+        if self.redis_url_override.strip():
+            return self.redis_url_override.strip()
         return f"redis://{self.redis_host}:{self.redis_port}/{self.celery_broker_db}"
 
     @property
     def celery_result_backend(self) -> str:
-        """Return the Celery result backend Redis URL."""
+        """Return the Celery result backend Redis URL.
+
+        Cloud Redis providers commonly expose one database, so reuse the
+        configured REDIS_URL without changing its path or query parameters.
+        """
+        if self.redis_url_override.strip():
+            return self.redis_url_override.strip()
         return f"redis://{self.redis_host}:{self.redis_port}/{self.celery_result_db}"
 
     @property
     def qdrant_url(self) -> str:
-        """Return the Qdrant HTTP endpoint URL."""
+        """Return the Qdrant HTTP endpoint URL.
+
+        Prefers QDRANT_URL when set (Qdrant Cloud).
+        """
+        if self.qdrant_cloud_url.strip():
+            return self.qdrant_cloud_url.strip().rstrip("/")
         return f"http://{self.qdrant_host}:{self.qdrant_http_port}"
 
     @property
     def neo4j_bolt_url(self) -> str:
-        """Return the Neo4j Bolt connection URL."""
+        """Return the Neo4j connection URL.
+
+        Prefers NEO4J_URI when set (supports ``neo4j+s://`` for AuraDB).
+        """
+        if self.neo4j_uri.strip():
+            return self.neo4j_uri.strip()
         return f"bolt://{self.neo4j_host}:{self.neo4j_bolt_port}"
+
+    # ── S3 resolved helpers ───────────────────────────────────────────────
+
+    @property
+    def resolved_s3_endpoint(self) -> str:
+        """Return the S3/MinIO endpoint URL, cloud-first."""
+        if self.s3_endpoint_url.strip():
+            return self.s3_endpoint_url.strip()
+        return self.minio_endpoint
+
+    @property
+    def resolved_s3_access_key(self) -> str:
+        """Return the S3 access key, cloud-first."""
+        if self.s3_access_key.strip():
+            return self.s3_access_key.strip()
+        return self.minio_root_user
+
+    @property
+    def resolved_s3_secret_key(self) -> str:
+        """Return the S3 secret key, cloud-first."""
+        if self.s3_secret_key.strip():
+            return self.s3_secret_key.strip()
+        return self.minio_root_password
+
+    @property
+    def resolved_s3_bucket(self) -> str:
+        """Return the S3 bucket name, cloud-first."""
+        if self.s3_bucket.strip():
+            return self.s3_bucket.strip()
+        return self.minio_bucket
+
+    @property
+    def resolved_s3_region(self) -> str:
+        """Return the S3 region, cloud-first."""
+        if self.s3_endpoint_url.strip() and self.s3_region.strip():
+            return self.s3_region.strip()
+        return self.minio_region
+
+    # ── CORS helpers ──────────────────────────────────────────────────────
+
+    @property
+    def resolved_cors_origins(self) -> list[str]:
+        """Parse CORS_ORIGINS into a list of allowed origin strings.
+
+        Accepts a JSON array (``["https://app.example.com"]``) or a
+        comma-separated list (``https://a.com,https://b.com``).  Falls back
+        to localhost dev origins when unset.
+        """
+        raw = self.cors_origins.strip()
+        if not raw:
+            return ["http://localhost:3000", "http://127.0.0.1:3000"]
+        # Try JSON array first
+        if raw.startswith("["):
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, list):
+                    return [str(origin).strip() for origin in parsed if str(origin).strip()]
+            except (json.JSONDecodeError, TypeError):
+                pass
+        # Comma-separated fallback
+        return [origin.strip() for origin in raw.split(",") if origin.strip()]
 
 
 @lru_cache(maxsize=1)

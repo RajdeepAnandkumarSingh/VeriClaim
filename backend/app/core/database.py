@@ -27,18 +27,29 @@ def build_async_engine(
     *,
     use_null_pool: bool = False,
 ) -> AsyncEngine:
-    """Create a configured SQLAlchemy AsyncEngine for PostgreSQL."""
+    """Create a configured SQLAlchemy AsyncEngine for PostgreSQL.
+
+    When ``DATABASE_URL`` points at a Neon ``-pooler`` host the engine is
+    created with ``statement_cache_size=0`` in ``connect_args`` to avoid
+    ``prepared statement already exists`` errors from PgBouncer.
+    """
     resolved = settings or get_settings()
+    connect_args: dict[str, object] = {}
+    if resolved.uses_pgbouncer:
+        connect_args["statement_cache_size"] = 0
+
     if use_null_pool:
         return create_async_engine(
             resolved.postgres_async_dsn,
             poolclass=NullPool,
             echo=False,
+            connect_args=connect_args,
         )
     return create_async_engine(
         resolved.postgres_async_dsn,
         pool_pre_ping=True,
         echo=False,
+        connect_args=connect_args,
     )
 
 

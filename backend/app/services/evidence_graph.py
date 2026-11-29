@@ -316,7 +316,11 @@ def _build_graph_parameters(
 
 
 class EvidenceGraphService:
-    """Async Neo4j Universal Evidence Graph ingestion and cross-claim fraud detector."""
+    """Async Neo4j Universal Evidence Graph ingestion and cross-claim fraud detector.
+
+    Prefers ``NEO4J_URI`` when set (supports ``neo4j+s://`` for AuraDB),
+    falling back to ``bolt://{NEO4J_HOST}:{NEO4J_BOLT_PORT}`` for local Docker.
+    """
 
     def __init__(
         self,
