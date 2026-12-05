@@ -3,6 +3,7 @@
 import { FormEvent, useState } from "react";
 
 import { StripeRibbonBackground } from "@/components/StripeRibbonBackground";
+import { VeriClaimLogo } from "@/components/VeriClaimLogo";
 import { useAuth } from "@/context/AuthContext";
 
 type AuthTab = "signin" | "register";
@@ -156,7 +157,9 @@ export function AuthView({
           <div className="hero-card-col">
             <section className="hero-auth-card" aria-labelledby="auth-heading">
               <div className="auth-header">
-                <div className="brand-mark auth-brand-mark">VC</div>
+                <div className="auth-logo-wrap">
+                  <VeriClaimLogo size={40} showWordmark={false} />
+                </div>
                 <h3 id="auth-heading" className="card-title auth-title">
                   Sign in to VeriClaim
                 </h3>

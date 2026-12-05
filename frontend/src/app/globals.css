@@ -156,48 +156,77 @@ h4,
 .landing-nav {
   display: inline-flex;
   align-items: center;
-  gap: 1.35rem;
+  gap: 0.4rem;
 }
 
-.landing-nav-item {
+.landing-nav-btn {
+  border: none;
+  background: transparent;
+  padding: 0.36rem 0.68rem;
+  border-radius: var(--radius-control);
+  font-family: inherit;
   font-size: 0.84rem;
   font-weight: 500;
   color: var(--ink-secondary);
   letter-spacing: -0.01em;
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.landing-nav-btn:hover {
+  color: var(--ink-primary);
+  background: var(--bg-pill);
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.65rem;
 }
 
-.brand-mark {
-  width: 34px;
-  height: 34px;
-  border-radius: 9px;
-  background: linear-gradient(135deg, var(--accent-indigo) 0%, #4f46e5 100%);
-  color: #ffffff;
-  font-weight: 700;
-  font-size: 0.9rem;
-  letter-spacing: -0.02em;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 2px 6px rgba(99, 91, 255, 0.28);
+.brand-svg {
+  flex-shrink: 0;
+  display: block;
+  filter: drop-shadow(0 2px 5px rgba(99, 91, 255, 0.22));
 }
 
-.brand-title {
-  font-size: 1.05rem;
+.brand-wordmark {
+  display: block;
+  font-size: 1.08rem;
   font-weight: 700;
-  margin: 0;
-  line-height: 1.2;
+  color: #0a2540;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
 }
 
 .brand-subtitle {
-  font-size: 0.76rem;
+  font-size: 0.75rem;
   color: var(--ink-muted);
   margin: 0.1rem 0 0 0;
+}
+
+.nav-icon-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  padding: 0.36rem 0.68rem;
+  border-radius: var(--radius-control);
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  text-decoration: none;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.nav-icon-link:hover {
+  color: var(--ink-primary);
+  background: var(--bg-pill);
+}
+
+.auth-logo-wrap {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 0.75rem;
 }
 
 .topbar-actions {
@@ -1212,4 +1241,124 @@ h4,
   .hero-auth-card {
     padding: 1.35rem;
   }
+}
+
+/* ── Frosted-Glass How It Works Modal ────────────────────────────────── */
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(10, 37, 64, 0.34);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.25rem;
+}
+
+.modal-card {
+  width: 100%;
+  max-width: 600px;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(227, 232, 238, 0.95);
+  border-radius: 16px;
+  padding: 1.65rem;
+  box-shadow: 0 24px 55px -12px rgba(10, 37, 64, 0.24),
+    0 6px 18px -4px rgba(50, 50, 93, 0.1);
+}
+
+.modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1.2rem;
+}
+
+.modal-title {
+  margin: 0.75rem 0 0.2rem 0;
+  font-size: 1.22rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ink-primary);
+}
+
+.modal-subtitle {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--ink-muted);
+}
+
+.modal-close-btn {
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  color: var(--ink-secondary);
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  font-size: 1.25rem;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.modal-close-btn:hover {
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
+  border-color: var(--border-dashed);
+}
+
+.modal-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.modal-step-card {
+  padding: 0.95rem 1.05rem;
+  border-radius: 12px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.modal-step-card.highlighted {
+  border-color: var(--accent-indigo);
+  background: rgba(99, 91, 255, 0.04);
+  box-shadow: 0 0 0 3px var(--accent-indigo-tint);
+}
+
+.modal-step-top {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 0.35rem;
+}
+
+.modal-step-title {
+  margin: 0;
+  font-size: 0.94rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.modal-step-desc {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--ink-secondary);
+  line-height: 1.5;
+}
+
+.modal-footer {
+  margin-top: 1.25rem;
+  display: flex;
+  justify-content: flex-end;
 }
