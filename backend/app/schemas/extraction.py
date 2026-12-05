@@ -83,7 +83,7 @@ class VoiceTranscript(BaseModel):
     claimed_damaged_parts: list[str] = Field(default_factory=list)
     incident_summary: str
     language: str | None = None
-    extraction_source: Literal["faster_whisper", "local_fallback"] = "faster_whisper"
+    extraction_source: Literal["faster_whisper", "gemini_audio","local_fallback"] = "faster_whisper"
 
 
 class PolicyClauseHit(BaseModel):
