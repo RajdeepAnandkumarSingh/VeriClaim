@@ -1,7 +1,9 @@
 import asyncio
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
-from typing import Annotated
+from datetime import datetime, timezone
+import hashlib
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import (
@@ -36,8 +38,13 @@ from app.core.guardrails import (
     get_redis_client,
     store_idempotent_claim_response,
 )
-from app.models.claim import Claim, EvidenceItem
-from app.schemas.agent import EvidenceInvestigationReport, HumanReviewDecision
+from app.models.claim import Claim, EvidenceItem, SettlementAuditRecord
+from app.schemas.agent import (
+    AuditTrailEntry,
+    EvidenceInvestigationReport,
+    HumanReviewDecision,
+    PolicyCitation,
+)
 from app.schemas.auth import UserPublic
 from app.schemas.claim import (
     AdjusterDecisionRequest,
@@ -51,7 +58,10 @@ from app.schemas.claim import (
 )
 from app.schemas.enums import UserRole
 from app.schemas.extraction import ContradictionReport, UnifiedClaimFacts
-from app.schemas.mcp_tools import DeterministicPayoutResponse
+from app.schemas.mcp_tools import (
+    DeterministicPayoutResponse,
+    ProvisionalSettlementResponse,
+)
 from app.services.storage import StorageService, get_storage_service
 from app.workers.tasks import process_claim_packet
 
@@ -367,6 +377,160 @@ async def get_review_queue(
     return ReviewQueueResponse(items=items, total=len(items))
 
 
+def _apply_direct_adjuster_review(
+    claim: Claim,
+    *,
+    payload: AdjusterDecisionRequest,
+    reviewer_email: str,
+    session: AsyncSession,
+) -> EvidenceInvestigationReport:
+    """Apply an adjuster review directly in PostgreSQL when no LangGraph checkpoint exists."""
+    now = datetime.now(timezone.utc)
+    payout_breakdown = _parse_payout_breakdown(claim.payout_breakdown)
+    provisional_payout = (
+        payout_breakdown.approved_payout if payout_breakdown is not None else 0.0
+    )
+
+    if payload.decision == "REJECTED":
+        decision_status: Literal[
+            "AUTO_APPROVED",
+            "HUMAN_APPROVED",
+            "HUMAN_OVERRIDDEN",
+            "REJECTED",
+        ] = "REJECTED"
+        final_payout = 0.0
+    elif payload.decision == "OVERRIDDEN":
+        decision_status = "HUMAN_OVERRIDDEN"
+        final_payout = (
+            round(payload.adjusted_amount, 2)
+            if payload.adjusted_amount is not None
+            else provisional_payout
+        )
+    else:
+        decision_status = "HUMAN_APPROVED"
+        final_payout = provisional_payout
+
+    contradiction_report = (
+        ContradictionReport.model_validate(claim.contradiction_report)
+        if claim.contradiction_report is not None
+        else None
+    )
+    unified_facts = (
+        UnifiedClaimFacts.model_validate(claim.unified_facts)
+        if claim.unified_facts is not None
+        else None
+    )
+    fraud_score = (
+        float(claim.fraud_score)
+        if claim.fraud_score is not None
+        else (contradiction_report.overall_severity_score if contradiction_report else 0.0)
+    )
+
+    existing_report = (
+        claim.investigation_report if isinstance(claim.investigation_report, Mapping) else {}
+    )
+    raw_retrieval_conf = existing_report.get("retrieval_confidence", 0.0)
+    retrieval_confidence = (
+        float(raw_retrieval_conf)
+        if isinstance(raw_retrieval_conf, (int, float))
+        else 0.0
+    )
+    retrieval_confidence = max(0.0, min(1.0, retrieval_confidence))
+
+    policy_citations = [
+        PolicyCitation(
+            clause_id=hit.clause_id,
+            policy_id=hit.policy_id,
+            page_number=hit.page_number,
+            section_title=hit.section_title,
+            relevance_score=hit.relevance_score,
+            is_exclusion=hit.is_exclusion,
+            coverage_limit=hit.coverage_limit,
+        )
+        for hit in (unified_facts.policy_hits if unified_facts is not None else [])
+    ]
+
+    prior_trail: list[AuditTrailEntry] = []
+    raw_trail = existing_report.get("audit_trail")
+    if isinstance(raw_trail, list):
+        for entry in raw_trail:
+            try:
+                prior_trail.append(AuditTrailEntry.model_validate(entry))
+            except Exception:
+                continue
+
+    audit_id = uuid4()
+    clean_notes = payload.reviewer_notes.strip()
+    audit_notes = (
+        f"Decision={decision_status}; reviewer_id={reviewer_email}; "
+        f"fraud_score={fraud_score:.2f}; notes={clean_notes}"
+    )
+    canonical_payload = (
+        f"{claim.id}|{decision_status}|{final_payout:.2f}|"
+        f"{reviewer_email}|{now.isoformat()}|{audit_notes}"
+    )
+    record_hash = hashlib.sha256(canonical_payload.encode("utf-8")).hexdigest()
+
+    settlement_audit = ProvisionalSettlementResponse(
+        audit_id=audit_id,
+        claim_id=claim.id,
+        approved_amount=final_payout,
+        status=decision_status,
+        audit_notes=audit_notes,
+        record_hash=record_hash,
+        recorded_at=now,
+        idempotent_replay=False,
+    )
+    new_trail_entry = AuditTrailEntry(
+        node="direct_adjuster_review",
+        action="record_provisional_settlement",
+        timestamp=now,
+        details={
+            "decision_status": decision_status,
+            "human_decision": payload.decision,
+            "reviewer_id": reviewer_email,
+            "notes": clean_notes,
+            "approved_payout": f"{final_payout:.2f}",
+            "audit_id": str(audit_id),
+            "record_hash": record_hash,
+        },
+    )
+
+    session.add(
+        SettlementAuditRecord(
+            id=audit_id,
+            claim_id=claim.id,
+            approved_amount=final_payout,
+            status=decision_status,
+            audit_notes=audit_notes,
+            record_hash=record_hash,
+        )
+    )
+
+    return EvidenceInvestigationReport(
+        claim_id=claim.id,
+        domain=claim.domain,
+        decision_status=decision_status,
+        approved_payout=final_payout,
+        fraud_score=fraud_score,
+        retrieval_confidence=retrieval_confidence,
+        requires_human_review=True,
+        human_decision=payload.decision,
+        policy_citations=policy_citations,
+        contradictions=(
+            list(contradiction_report.contradictions) if contradiction_report else []
+        ),
+        payout_breakdown=payout_breakdown,
+        settlement_audit=settlement_audit,
+        audit_trail=[*prior_trail, new_trail_entry],
+        summary=(
+            f"Claim {claim.id} concluded with {decision_status} for "
+            f"${final_payout:.2f} by {reviewer_email} (fraud_score={fraud_score:.2f})."
+        ),
+        generated_at=now,
+    )
+
+
 @router.post(
     "/{claim_id}/review",
     response_model=EvidenceInvestigationReport,
@@ -374,11 +538,11 @@ async def get_review_queue(
 async def submit_adjuster_review(
     claim_id: UUID,
     payload: AdjusterDecisionRequest,
-    _current_user: UserPublic = Depends(require_role(UserRole.ADJUSTER)),
+    current_user: UserPublic = Depends(require_role(UserRole.ADJUSTER)),
     session: AsyncSession = Depends(get_db_session),
     graph: CompiledStateGraph = Depends(get_hitl_graph),
 ) -> EvidenceInvestigationReport:
-    """Resume a paused LangGraph claim investigation via Command(resume=...) and finalize."""
+    """Resume a paused LangGraph claim investigation via Command(resume=...) or apply directly."""
     claim = await session.scalar(
         select(Claim)
         .options(selectinload(Claim.artifacts))
@@ -395,25 +559,37 @@ async def submit_adjuster_review(
             detail=f"Claim {claim_id} is in status {claim.status.value}, not AWAITING_HUMAN_REVIEW.",
         )
 
-    resume_payload = HumanReviewDecision(
-        decision=payload.decision,
-        reviewer_id=payload.reviewer_id,
-        notes=payload.reviewer_notes,
-        override_amount=payload.adjusted_amount,
-    ).model_dump(mode="json")
+    config = {"configurable": {"thread_id": str(claim_id)}}
+    snapshot = await graph.aget_state(config)
+    has_checkpoint = snapshot is not None and bool(getattr(snapshot, "values", None))
 
-    result = await graph.ainvoke(
-        Command(resume=resume_payload),
-        config={"configurable": {"thread_id": str(claim_id)}},
-    )
-    raw_report = result.get("final_report")
-    if raw_report is None:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="LangGraph resume did not produce a finalized EvidenceInvestigationReport.",
+    if has_checkpoint:
+        resume_payload = HumanReviewDecision(
+            decision=payload.decision,
+            reviewer_id=payload.reviewer_id or current_user.email,
+            notes=payload.reviewer_notes,
+            override_amount=payload.adjusted_amount,
+        ).model_dump(mode="json")
+
+        result = await graph.ainvoke(
+            Command(resume=resume_payload),
+            config=config,
+        )
+        raw_report = result.get("final_report")
+        if raw_report is None:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="LangGraph resume did not produce a finalized EvidenceInvestigationReport.",
+            )
+        report = EvidenceInvestigationReport.model_validate(raw_report)
+    else:
+        report = _apply_direct_adjuster_review(
+            claim,
+            payload=payload,
+            reviewer_email=current_user.email,
+            session=session,
         )
 
-    report = EvidenceInvestigationReport.model_validate(raw_report)
     claim.status = ClaimStatus.COMPLETED
     claim.investigation_report = report.model_dump(mode="json")
     claim.fraud_score = report.fraud_score
