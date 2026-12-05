@@ -1,9 +1,11 @@
 import asyncio
 import re
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import datetime
+from functools import partial
+from typing import TypeVar
 from uuid import UUID
 
 from celery import Celery
@@ -78,6 +80,41 @@ celery_app.conf.update(
     enable_utc=True,
     task_track_started=True,
 )
+
+
+_T = TypeVar("_T")
+_TRANSIENT_GEMINI_ERRORS: tuple[str, ...] = (
+    "503",
+    "429",
+    "UNAVAILABLE",
+    "RESOURCE_EXHAUSTED",
+)
+
+
+async def _with_retry(
+    coro_fn: Callable[[], Awaitable[_T]],
+    attempts: int = 3,
+    base_delay: float = 2.0,
+) -> _T:
+    """Retry an async operation with exponential backoff on transient Gemini API errors."""
+    if attempts < 1:
+        raise ValueError("attempts must be at least 1.")
+    for attempt in range(attempts):
+        try:
+            return await coro_fn()
+        except Exception as exc:
+            err_str = str(exc)
+            is_transient = any(token in err_str for token in _TRANSIENT_GEMINI_ERRORS)
+            if not is_transient or attempt >= attempts - 1:
+                raise
+            delay = base_delay * (2**attempt)
+            print(
+                f"Transient Gemini API error (attempt {attempt + 1}/{attempts}); "
+                f"retrying in {delay:.1f}s: {exc!r}",
+                flush=True,
+            )
+            await asyncio.sleep(delay)
+    raise RuntimeError("Retry loop exited unexpectedly.")
 
 
 def _extract_policy_start_date(raw_text: str) -> str | None:
@@ -313,10 +350,13 @@ async def execute_claim_packet_pipeline(
                     continue
                 try:
                     photo_bytes = await storage.get_object_bytes(photo_item.object_key)
-                    damage_assessment = await vision.extract(
-                        photo_bytes,
-                        filename=photo_item.original_filename,
-                        content_type=photo_item.content_type,
+                    damage_assessment = await _with_retry(
+                        partial(
+                            vision.extract,
+                            photo_bytes,
+                            filename=photo_item.original_filename,
+                            content_type=photo_item.content_type,
+                        )
                     )
                 except Exception as exc:
                     if strict_mode:
@@ -328,7 +368,9 @@ async def execute_claim_packet_pipeline(
             for invoice_item in artifacts_by_type.get(ArtifactType.INVOICE_BILL, []):
                 try:
                     invoice_bytes = await storage.get_object_bytes(invoice_item.object_key)
-                    invoice_extraction = await docs.extract_invoice(invoice_bytes)
+                    invoice_extraction = await _with_retry(
+                        partial(docs.extract_invoice, invoice_bytes)
+                    )
                     break
                 except Exception as exc:
                     if strict_mode:
@@ -340,9 +382,12 @@ async def execute_claim_packet_pipeline(
             for voice_item in artifacts_by_type.get(ArtifactType.VOICE_NOTE, []):
                 try:
                     voice_bytes = await storage.get_object_bytes(voice_item.object_key)
-                    voice_transcript = await audio.extract(
-                        voice_bytes,
-                        filename=voice_item.original_filename,
+                    voice_transcript = await _with_retry(
+                        partial(
+                            audio.extract,
+                            voice_bytes,
+                            filename=voice_item.original_filename,
+                        )
                     )
                     break
                 except Exception as exc:
