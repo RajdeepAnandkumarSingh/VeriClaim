@@ -154,40 +154,40 @@ export function AdjusterWorkbench() {
             Adjuster Review Workbench
           </h2>
           <p className="card-subtitle" style={{ marginBottom: 0 }}>
-            Inspect multimodal contradictions, Neo4j graph alerts, OWASP security flags, and resume LangGraph HITL checkpoints.
+            Inspect multimodal contradictions, Neo4j relationship risk indicators, OWASP security flags, and resume LangGraph HITL checkpoints.
           </p>
         </div>
 
-        <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+        <div className="filter-pills" role="group" aria-label="Claim Queue Filters">
           <button
             type="button"
-            className={`btn ${filter === "ALL" ? "btn-primary" : "btn-secondary"}`}
+            className={`pill-btn tabular-nums ${filter === "ALL" ? "active" : ""}`}
             onClick={() => setFilter("ALL")}
           >
             All Claims ({allClaims.length})
           </button>
           <button
             type="button"
-            className={`btn ${filter === "REVIEW_QUEUE" ? "btn-primary" : "btn-secondary"}`}
+            className={`pill-btn tabular-nums ${filter === "REVIEW_QUEUE" ? "active" : ""}`}
             onClick={() => setFilter("REVIEW_QUEUE")}
           >
             Review Queue ({reviewQueue.length})
           </button>
           <button
             type="button"
-            className={`btn ${filter === "FLAGGED_FRAUD" ? "btn-primary" : "btn-secondary"}`}
+            className={`pill-btn ${filter === "FLAGGED_FRAUD" ? "active" : ""}`}
             onClick={() => setFilter("FLAGGED_FRAUD")}
           >
             Flagged Fraud
           </button>
           <button
             type="button"
-            className={`btn ${filter === "COMPLETED" ? "btn-primary" : "btn-secondary"}`}
+            className={`pill-btn ${filter === "COMPLETED" ? "active" : ""}`}
             onClick={() => setFilter("COMPLETED")}
           >
             Completed
           </button>
-          <button type="button" className="btn btn-secondary" onClick={() => void loadClaims()}>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => void loadClaims()}>
             Refresh
           </button>
         </div>
@@ -195,20 +195,13 @@ export function AdjusterWorkbench() {
 
       {errorMsg && <div className="alert alert-danger">{errorMsg}</div>}
       {decisionResult && (
-        <div className="alert alert-success">
+        <div className="alert alert-success tabular-nums">
           <strong>Decision Finalized:</strong> {decisionResult.decision_status} — Approved Payout{" "}
           <strong>${decisionResult.approved_payout.toFixed(2)}</strong>
         </div>
       )}
 
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "330px minmax(0, 1fr)",
-          gap: "1.25rem",
-          alignItems: "start",
-        }}
-      >
+      <div className="workbench-layout">
         <aside style={{ display: "flex", flexDirection: "column", gap: "0.65rem" }}>
           {loading ? (
             <div className="card">Loading claims...</div>
@@ -240,19 +233,20 @@ export function AdjusterWorkbench() {
                     <span className="badge badge-domain">{item.domain}</span>
                     <span className={`badge ${badge.className}`}>{badge.label}</span>
                   </div>
-                  <div className="mono" style={{ color: "var(--text-secondary)" }}>
+                  <div className="mono" style={{ color: "var(--ink-secondary)" }}>
                     {item.claim_id.slice(0, 18)}...
                   </div>
                   <div
+                    className="tabular-nums"
                     style={{
                       display: "flex",
                       justifyContent: "space-between",
-                      marginTop: "0.4rem",
-                      fontSize: "0.82rem",
-                      color: "var(--text-muted)",
+                      marginTop: "0.45rem",
+                      fontSize: "0.8rem",
+                      color: "var(--ink-muted)",
                     }}
                   >
-                    <span>Fraud: {(item.fraud_score * 100).toFixed(0)}%</span>
+                    <span>Risk: {(item.fraud_score * 100).toFixed(0)}%</span>
                     <span>
                       Payout: ${(item.payout_breakdown?.approved_payout ?? 0).toFixed(2)}
                     </span>
@@ -264,15 +258,17 @@ export function AdjusterWorkbench() {
         </aside>
 
         {selectedClaim && (
-          <div className="split-inspector">
-            {/* Left Pane: Side-by-Side Extracted Damage vs. Billed Line Items */}
-            <section className="card">
+          <>
+            {/* Column 2: Side-by-Side Extracted Damage vs. Billed Line Items */}
+            <section className="card workbench-inspector-col">
               <div
                 style={{
                   display: "flex",
                   justifyContent: "space-between",
                   alignItems: "center",
-                  marginBottom: "0.75rem",
+                  marginBottom: "0.5rem",
+                  gap: "0.5rem",
+                  flexWrap: "wrap",
                 }}
               >
                 <h3 className="card-title" style={{ margin: 0 }}>
@@ -282,26 +278,21 @@ export function AdjusterWorkbench() {
                   {selectedClaim.status}
                 </span>
               </div>
-              <p className="mono" style={{ margin: "0 0 1rem 0", color: "var(--text-muted)" }}>
+              <p className="mono" style={{ margin: "0 0 1rem 0", color: "var(--ink-muted)" }}>
                 Claim ID: {selectedClaim.claim_id}
               </p>
 
               <div className="grid-2" style={{ gap: "0.75rem", marginBottom: "1rem" }}>
-                <div
-                  style={{
-                    border: "1px solid var(--border-light)",
-                    borderRadius: "8px",
-                    padding: "0.75rem",
-                    background: "var(--bg-canvas)",
-                  }}
-                >
-                  <strong style={{ fontSize: "0.84rem" }}>Visual Damage (VLM + EXIF)</strong>
-                  <div style={{ fontSize: "0.85rem", marginTop: "0.35rem" }}>
+                <div className="evidence-subcard">
+                  <strong style={{ fontSize: "0.82rem", color: "var(--ink-primary)" }}>
+                    Visual Damage (VLM + EXIF)
+                  </strong>
+                  <div style={{ fontSize: "0.84rem", marginTop: "0.35rem", color: "var(--ink-secondary)" }}>
                     {selectedClaim.unified_facts?.damage_assessment ? (
                       <>
                         <div>
                           Parts:{" "}
-                          <strong>
+                          <strong style={{ color: "var(--ink-primary)" }}>
                             {selectedClaim.unified_facts.damage_assessment.damaged_parts.join(", ")}
                           </strong>
                         </div>
@@ -320,22 +311,17 @@ export function AdjusterWorkbench() {
                   </div>
                 </div>
 
-                <div
-                  style={{
-                    border: "1px solid var(--border-light)",
-                    borderRadius: "8px",
-                    padding: "0.75rem",
-                    background: "var(--bg-canvas)",
-                  }}
-                >
-                  <strong style={{ fontSize: "0.84rem" }}>Voice Statement</strong>
-                  <div style={{ fontSize: "0.85rem", marginTop: "0.35rem" }}>
+                <div className="evidence-subcard">
+                  <strong style={{ fontSize: "0.82rem", color: "var(--ink-primary)" }}>
+                    Voice Statement
+                  </strong>
+                  <div style={{ fontSize: "0.84rem", marginTop: "0.35rem", color: "var(--ink-secondary)" }}>
                     {selectedClaim.unified_facts?.voice_transcript ? (
                       <>
                         <div>
                           &ldquo;{selectedClaim.unified_facts.voice_transcript.transcript_text}&rdquo;
                         </div>
-                        <div style={{ color: "var(--text-muted)", marginTop: "0.25rem" }}>
+                        <div style={{ color: "var(--ink-muted)", marginTop: "0.25rem" }}>
                           Claimed Date:{" "}
                           {selectedClaim.unified_facts.voice_transcript.claimed_incident_date ??
                             "N/A"}
@@ -348,7 +334,7 @@ export function AdjusterWorkbench() {
                 </div>
               </div>
 
-              <h4 style={{ fontSize: "0.9rem", margin: "0 0 0.4rem 0" }}>
+              <h4 style={{ fontSize: "0.88rem", margin: "0 0 0.45rem 0" }}>
                 Billed Invoice Line Items
               </h4>
               {selectedClaim.unified_facts?.invoice_extraction ? (
@@ -357,8 +343,8 @@ export function AdjusterWorkbench() {
                     <tr>
                       <th>Description</th>
                       <th>Qty</th>
-                      <th>Unit</th>
-                      <th>Total</th>
+                      <th style={{ textAlign: "right" }}>Unit</th>
+                      <th style={{ textAlign: "right" }}>Total</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -367,21 +353,21 @@ export function AdjusterWorkbench() {
                         <tr key={`${li.description}-${idx}`}>
                           <td>{li.description}</td>
                           <td>{li.quantity}</td>
-                          <td>${li.unit_price.toFixed(2)}</td>
-                          <td>${li.total.toFixed(2)}</td>
+                          <td style={{ textAlign: "right" }}>${li.unit_price.toFixed(2)}</td>
+                          <td style={{ textAlign: "right" }}>${li.total.toFixed(2)}</td>
                         </tr>
                       ),
                     )}
-                    <tr>
+                    <tr className="payout-total-row">
                       <th colSpan={3}>Grand Total</th>
-                      <th>
+                      <th style={{ textAlign: "right" }}>
                         ${selectedClaim.unified_facts.invoice_extraction.grand_total.toFixed(2)}
                       </th>
                     </tr>
                   </tbody>
                 </table>
               ) : (
-                <p style={{ fontSize: "0.84rem", color: "var(--text-muted)" }}>
+                <p style={{ fontSize: "0.84rem", color: "var(--ink-muted)" }}>
                   No invoice line items extracted.
                 </p>
               )}
@@ -389,42 +375,37 @@ export function AdjusterWorkbench() {
               {selectedClaim.unified_facts &&
                 selectedClaim.unified_facts.policy_hits.length > 0 && (
                   <div>
-                    <h4 style={{ fontSize: "0.9rem", margin: "0 0 0.4rem 0" }}>
+                    <h4 style={{ fontSize: "0.88rem", margin: "0 0 0.45rem 0" }}>
                       Policy Clause Citations
                     </h4>
                     {selectedClaim.unified_facts.policy_hits.map((hit) => (
-                      <div
-                        key={hit.clause_id}
-                        style={{
-                          fontSize: "0.82rem",
-                          padding: "0.5rem 0.65rem",
-                          borderRadius: "6px",
-                          border: "1px solid var(--border-light)",
-                          marginBottom: "0.4rem",
-                        }}
-                      >
+                      <div key={hit.clause_id} className="citation-card">
                         <strong>
                           Page {hit.page_number ?? "?"} — {hit.section_title}
                         </strong>
-                        <div style={{ color: "var(--text-secondary)" }}>{hit.clause_text}</div>
+                        <div style={{ color: "var(--ink-secondary)", marginTop: "0.2rem" }}>
+                          {hit.clause_text}
+                        </div>
                       </div>
                     ))}
                   </div>
                 )}
             </section>
 
-            {/* Right Pane: Contradictions, Neo4j Alerts, Prompt-Injection & HITL Actions */}
-            <section className="card">
+            {/* Column 3: Contradictions, Neo4j Indicators, Security & HITL Actions */}
+            <section className="card workbench-decision-col">
               <div
                 style={{
                   display: "flex",
                   justifyContent: "space-between",
                   alignItems: "center",
-                  marginBottom: "0.75rem",
+                  marginBottom: "0.85rem",
+                  gap: "0.5rem",
+                  flexWrap: "wrap",
                 }}
               >
                 <h3 className="card-title" style={{ margin: 0 }}>
-                  Fraud Signals &amp; Adjuster Decision
+                  Risk Signals &amp; Adjuster Decision
                 </h3>
                 {injectionFound && (
                   <span className="badge badge-fraud">OWASP LLM01: PROMPT INJECTION</span>
@@ -439,22 +420,23 @@ export function AdjusterWorkbench() {
                   flexWrap: "wrap",
                 }}
               >
-                <div className="alert alert-warning" style={{ flex: 1, marginBottom: 0 }}>
-                  <div>Fraud Score</div>
-                  <strong style={{ fontSize: "1.15rem" }}>
+                <div className="metric-tile risk">
+                  <div className="metric-label">Fraud Risk Score</div>
+                  <div className="metric-value">
                     {(selectedClaim.fraud_score * 100).toFixed(0)}%
-                  </strong>
+                  </div>
                 </div>
-                <div className="alert alert-success" style={{ flex: 1, marginBottom: 0 }}>
-                  <div>Provisional Payout</div>
-                  <strong style={{ fontSize: "1.15rem" }}>
+                <div className="metric-tile emerald">
+                  <div className="metric-label">Provisional Payout</div>
+                  <div className="metric-value">
                     ${(selectedClaim.payout_breakdown?.approved_payout ?? 0).toFixed(2)}
-                  </strong>
+                  </div>
                 </div>
               </div>
 
-              <h4 style={{ fontSize: "0.9rem", margin: "0 0 0.45rem 0" }}>
-                Cross-Modal Contradictions ({selectedClaim.contradictions.length})
+              <h4 style={{ fontSize: "0.88rem", margin: "0 0 0.45rem 0" }}>
+                Cross-Modal Contradictions{" "}
+                <span className="tabular-nums">({selectedClaim.contradictions.length})</span>
               </h4>
               {selectedClaim.contradictions.length === 0 ? (
                 <div className="alert alert-success">No cross-modal contradictions detected.</div>
@@ -479,17 +461,21 @@ export function AdjusterWorkbench() {
 
               {(dupMatches.length > 0 || collusionSignals.length > 0) && (
                 <div className="alert alert-danger">
-                  <strong>Neo4j Graph Fraud Alerts</strong>
+                  <strong>Neo4j Relationship Risk Indicators</strong>
                   {dupMatches.map((m) => (
-                    <div key={m.matched_claim_id} style={{ marginTop: "0.25rem" }}>
+                    <div key={m.matched_claim_id} style={{ marginTop: "0.3rem" }}>
                       Duplicate Photo Hash: matches claim{" "}
                       <span className="mono">{m.matched_claim_id.slice(0, 12)}...</span> (Hamming
-                      distance {m.hamming_distance})
+                      distance <span className="tabular-nums">{m.hamming_distance}</span>)
                     </div>
                   ))}
                   {collusionSignals.map((sig) => (
-                    <div key={`${sig.entity_type}-${sig.identifier}`} style={{ marginTop: "0.25rem" }}>
-                      Collusion ({sig.entity_type}): {sig.identifier} across {sig.claim_count} claims
+                    <div
+                      key={`${sig.entity_type}-${sig.identifier}`}
+                      style={{ marginTop: "0.3rem" }}
+                    >
+                      Shared Entity Risk Indicator ({sig.entity_type}): {sig.identifier} across{" "}
+                      <span className="tabular-nums">{sig.claim_count}</span> claims
                     </div>
                   ))}
                 </div>
@@ -497,12 +483,12 @@ export function AdjusterWorkbench() {
 
               <div
                 style={{
-                  borderTop: "1px solid var(--border-light)",
+                  borderTop: "1px solid var(--border-divider)",
                   paddingTop: "1rem",
                   marginTop: "1rem",
                 }}
               >
-                <h4 style={{ fontSize: "0.9rem", margin: "0 0 0.5rem 0" }}>
+                <h4 style={{ fontSize: "0.88rem", margin: "0 0 0.55rem 0" }}>
                   HITL Adjuster Action Panel
                 </h4>
                 <div className="form-group">
@@ -514,7 +500,7 @@ export function AdjusterWorkbench() {
                     type="number"
                     min="0"
                     step="0.01"
-                    className="input"
+                    className="input tabular-nums"
                     placeholder="e.g. 1500.00"
                     value={overrideAmount}
                     onChange={(e) => setOverrideAmount(e.target.value)}
@@ -537,7 +523,7 @@ export function AdjusterWorkbench() {
                 <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
                   <button
                     type="button"
-                    className="btn btn-primary"
+                    className="btn btn-emerald"
                     disabled={
                       submittingDecision || selectedClaim.status !== "AWAITING_HUMAN_REVIEW"
                     }
@@ -547,7 +533,7 @@ export function AdjusterWorkbench() {
                   </button>
                   <button
                     type="button"
-                    className="btn btn-warning"
+                    className="btn btn-outline-override"
                     disabled={
                       submittingDecision || selectedClaim.status !== "AWAITING_HUMAN_REVIEW"
                     }
@@ -557,7 +543,7 @@ export function AdjusterWorkbench() {
                   </button>
                   <button
                     type="button"
-                    className="btn btn-danger"
+                    className="btn btn-soft-danger"
                     disabled={
                       submittingDecision || selectedClaim.status !== "AWAITING_HUMAN_REVIEW"
                     }
@@ -567,13 +553,13 @@ export function AdjusterWorkbench() {
                   </button>
                 </div>
                 {selectedClaim.status !== "AWAITING_HUMAN_REVIEW" && (
-                  <p style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginTop: "0.5rem" }}>
+                  <p style={{ fontSize: "0.78rem", color: "var(--ink-muted)", marginTop: "0.55rem" }}>
                     Actions are enabled when claim status is AWAITING_HUMAN_REVIEW.
                   </p>
                 )}
               </div>
             </section>
-          </div>
+          </>
         )}
       </div>
     </div>

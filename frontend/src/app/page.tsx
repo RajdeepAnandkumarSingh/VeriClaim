@@ -45,7 +45,7 @@ export default function HomePage() {
                 </div>
                 <span
                   className={`badge ${
-                    user.role === "ADJUSTER" ? "badge-domain" : "badge-clean"
+                    user.role === "ADJUSTER" ? "badge-clean" : "badge-domain"
                   }`}
                 >
                   {user.role}
@@ -70,7 +70,7 @@ export default function HomePage() {
             {user && (
               <button
                 type="button"
-                className="btn btn-secondary btn-sm"
+                className="btn btn-ghost btn-sm"
                 onClick={logout}
               >
                 Sign Out

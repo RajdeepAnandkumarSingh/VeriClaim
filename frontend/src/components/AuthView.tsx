@@ -107,7 +107,7 @@ export function AuthView() {
             onClick={() => switchTab("register")}
             disabled={submitting}
           >
-            Create Claimant Account
+            Create Account
           </button>
         </div>
 
@@ -182,7 +182,7 @@ export function AuthView() {
                 : "Creating Account..."
               : activeTab === "signin"
                 ? "Sign In"
-                : "Create Claimant Account"}
+                : "Create Account"}
           </button>
         </form>
 

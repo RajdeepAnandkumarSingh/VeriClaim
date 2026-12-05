@@ -154,7 +154,7 @@ export function CustomerPortal() {
       <section className="card">
         <h2 className="card-title">Guided Claim Submission</h2>
         <p className="card-subtitle">
-          Upload multimodal evidence packets and trigger automated AI verification.
+          Upload multimodal evidence packets to Supabase Storage and trigger automated AI verification.
         </p>
 
         {rateLimitBanner && (
@@ -218,7 +218,7 @@ export function CustomerPortal() {
 
           <div className="form-group">
             <label className="form-label">1. Damage Photo (JPEG / PNG)</label>
-            <div className="file-box">
+            <div className={`file-box ${damagePhoto ? "attached" : ""}`}>
               <input
                 type="file"
                 accept="image/*"
@@ -230,7 +230,7 @@ export function CustomerPortal() {
 
           <div className="form-group">
             <label className="form-label">2. Invoice / Repair Bill (PDF / Image)</label>
-            <div className="file-box">
+            <div className={`file-box ${invoiceBill ? "attached" : ""}`}>
               <input
                 type="file"
                 accept=".pdf,image/*"
@@ -242,7 +242,7 @@ export function CustomerPortal() {
 
           <div className="form-group">
             <label className="form-label">3. Voice Note Statement (WAV / MP3)</label>
-            <div className="file-box">
+            <div className={`file-box ${voiceNote ? "attached" : ""}`}>
               <input
                 type="file"
                 accept="audio/*"
@@ -254,7 +254,7 @@ export function CustomerPortal() {
 
           <div className="form-group">
             <label className="form-label">4. Policy Schedule (PDF)</label>
-            <div className="file-box">
+            <div className={`file-box ${policyPdf ? "attached" : ""}`}>
               <input
                 type="file"
                 accept=".pdf"
@@ -264,16 +264,36 @@ export function CustomerPortal() {
             </div>
           </div>
 
-          <div className="alert alert-warning">
-            <strong>Pre-Submission Readiness: {readinessScore}%</strong>
-            {missingArtifacts.length > 0 ? (
-              <ul style={{ margin: "0.35rem 0 0 1.1rem", padding: 0 }}>
+          <div className="readiness-card">
+            <div className="readiness-header">
+              <span className="readiness-title">
+                Pre-Submission Readiness{" "}
+                <span className="tabular-nums">({readinessScore}%)</span>
+              </span>
+              <span
+                className={`badge ${
+                  readinessScore === 100 ? "badge-clean" : "badge-domain"
+                }`}
+              >
+                {readinessScore === 100
+                  ? "Packet Complete"
+                  : `${4 - missingArtifacts.length} of 4 attached`}
+              </span>
+            </div>
+            <div className="readiness-bar-track" aria-hidden="true">
+              <div
+                className={`readiness-bar-fill ${
+                  readinessScore === 100 ? "complete" : ""
+                }`}
+                style={{ width: `${readinessScore}%` }}
+              />
+            </div>
+            {missingArtifacts.length > 0 && (
+              <ul className="readiness-missing">
                 {missingArtifacts.map((item) => (
                   <li key={item}>{item}</li>
                 ))}
               </ul>
-            ) : (
-              <div>All 4 multimodal evidence artifacts are attached.</div>
             )}
           </div>
 
@@ -307,7 +327,7 @@ export function CustomerPortal() {
               Loading your claims...
             </p>
           ) : myClaims.length === 0 ? (
-            <div className="alert alert-success" style={{ marginTop: "0.75rem", marginBottom: 0 }}>
+            <div className="alert alert-neutral" style={{ marginTop: "0.75rem", marginBottom: 0 }}>
               You have not submitted any claims under this account yet.
             </div>
           ) : (
@@ -368,7 +388,7 @@ export function CustomerPortal() {
           </div>
 
           {!claimStatus ? (
-            <div className="alert alert-success">
+            <div className="alert alert-neutral">
               Submit a new claim or select one from <strong>My Submitted Claims</strong> above to view live extraction and deterministic payout results.
             </div>
           ) : (
@@ -448,24 +468,14 @@ export function CustomerPortal() {
                     Exact Policy Page Citations
                   </h3>
                   {claimStatus.unified_facts.policy_hits.map((hit) => (
-                    <div
-                      key={hit.clause_id}
-                      style={{
-                        padding: "0.55rem 0.75rem",
-                        border: "1px solid var(--border-light)",
-                        borderRadius: "8px",
-                        marginBottom: "0.45rem",
-                        background: "var(--bg-canvas)",
-                        fontSize: "0.83rem",
-                      }}
-                    >
+                    <div key={hit.clause_id} className="citation-card">
                       <strong>
                         Page {hit.page_number ?? "?"} — {hit.section_title}
                       </strong>{" "}
-                      <span className="badge badge-domain">
+                      <span className="badge badge-domain tabular-nums">
                         score {(hit.relevance_score * 100).toFixed(0)}%
                       </span>
-                      <div style={{ color: "var(--text-secondary)", marginTop: "0.2rem" }}>
+                      <div style={{ color: "var(--ink-secondary)", marginTop: "0.25rem" }}>
                         {hit.clause_text}
                       </div>
                     </div>
@@ -475,29 +485,39 @@ export function CustomerPortal() {
 
               {claimStatus.payout_breakdown && (
                 <div>
-                  <h3 style={{ fontSize: "0.92rem", margin: "0 0 0.4rem 0" }}>
+                  <h3 style={{ fontSize: "0.92rem", margin: "0 0 0.45rem 0" }}>
                     Deterministic Payout Breakdown
                   </h3>
                   <table className="table">
+                    <thead>
+                      <tr>
+                        <th>Line Component</th>
+                        <th style={{ textAlign: "right" }}>Amount</th>
+                      </tr>
+                    </thead>
                     <tbody>
                       <tr>
                         <th>Claimed Amount</th>
-                        <td>${(claimStatus.payout_breakdown.claimed_amount ?? 0).toFixed(2)}</td>
+                        <td style={{ textAlign: "right" }}>
+                          ${(claimStatus.payout_breakdown.claimed_amount ?? 0).toFixed(2)}
+                        </td>
                       </tr>
                       <tr>
                         <th>Excluded / Contradicted Items</th>
-                        <td>-${(claimStatus.payout_breakdown.excluded_items_total ?? 0).toFixed(2)}</td>
+                        <td style={{ textAlign: "right" }}>
+                          -${(claimStatus.payout_breakdown.excluded_items_total ?? 0).toFixed(2)}
+                        </td>
                       </tr>
                       <tr>
                         <th>Deductible Applied</th>
-                        <td>-${(claimStatus.payout_breakdown.deductible_applied ?? 0).toFixed(2)}</td>
+                        <td style={{ textAlign: "right" }}>
+                          -${(claimStatus.payout_breakdown.deductible_applied ?? 0).toFixed(2)}
+                        </td>
                       </tr>
-                      <tr>
+                      <tr className="payout-total-row">
                         <th>Eligible Approved Payout</th>
-                        <td>
-                          <strong style={{ color: "var(--emerald-700)", fontSize: "1rem" }}>
-                            ${claimStatus.payout_breakdown.approved_payout.toFixed(2)}
-                          </strong>
+                        <td style={{ textAlign: "right", fontSize: "0.98rem" }}>
+                          ${claimStatus.payout_breakdown.approved_payout.toFixed(2)}
                         </td>
                       </tr>
                     </tbody>
