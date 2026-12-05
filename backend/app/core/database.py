@@ -77,6 +77,7 @@ async def init_db(engine: AsyncEngine | None = None) -> None:
     """Initialize all PostgreSQL tables registered on Base.metadata."""
     # Import ORM models before metadata.create_all so every table is registered.
     import app.models.claim  # noqa: F401
+    import app.models.user  # noqa: F401
 
     target_engine = engine or get_engine()
     async with target_engine.begin() as conn:

@@ -10,6 +10,7 @@ from fastapi import (
     Depends,
     File,
     Form,
+    Header,
     HTTPException,
     UploadFile,
     status,
@@ -25,10 +26,19 @@ from app.agents.claim_graph import (
     create_claim_graph,
     open_postgres_checkpointer,
 )
+from app.core.auth import get_current_user, require_role
 from app.core.config import Settings, get_settings
 from app.core.database import get_db_session
+from app.core.guardrails import (
+    AsyncRedisGuardrailsProtocol,
+    enforce_claim_rate_limit,
+    get_idempotent_claim_response,
+    get_redis_client,
+    store_idempotent_claim_response,
+)
 from app.models.claim import Claim, EvidenceItem
 from app.schemas.agent import EvidenceInvestigationReport, HumanReviewDecision
+from app.schemas.auth import UserPublic
 from app.schemas.claim import (
     AdjusterDecisionRequest,
     ArtifactType,
@@ -39,6 +49,7 @@ from app.schemas.claim import (
     ReviewQueueResponse,
     StoredArtifactResult,
 )
+from app.schemas.enums import UserRole
 from app.schemas.extraction import ContradictionReport, UnifiedClaimFacts
 from app.schemas.mcp_tools import DeterministicPayoutResponse
 from app.services.storage import StorageService, get_storage_service
@@ -80,6 +91,11 @@ async def _schedule_claim_processing(
     return str(task_result.id)
 
 
+def _resolve_claimant_id(user: UserPublic) -> str:
+    """Return the canonical claimant identifier bound to a CLAIMANT user."""
+    return (user.claimant_id or "").strip() or user.email
+
+
 @router.post(
     "",
     status_code=status.HTTP_201_CREATED,
@@ -94,11 +110,28 @@ async def create_claim(
     invoice_bill: Annotated[UploadFile | None, File()] = None,
     voice_note: Annotated[UploadFile | None, File()] = None,
     policy_pdf: Annotated[UploadFile | None, File()] = None,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+    current_user: UserPublic = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
     storage: StorageService = Depends(get_storage_service),
+    redis_client: AsyncRedisGuardrailsProtocol = Depends(get_redis_client),
     settings: Settings = Depends(get_settings),
 ) -> ClaimStatusResponse:
     """Ingest a claim packet, persist artifacts, and schedule claim processing."""
+    normalized_idem_key = (
+        idempotency_key.strip() if idempotency_key and idempotency_key.strip() else None
+    )
+    if normalized_idem_key is not None:
+        cached_response = await get_idempotent_claim_response(
+            redis_client,
+            user_id=current_user.id,
+            idempotency_key=normalized_idem_key,
+        )
+        if cached_response is not None:
+            return cached_response
+
+    await enforce_claim_rate_limit(redis_client, user_id=current_user.id)
+
     upload_slots: list[tuple[ArtifactType, UploadFile | None]] = [
         (ArtifactType.DAMAGE_PHOTO, damage_photo),
         (ArtifactType.INVOICE_BILL, invoice_bill),
@@ -116,10 +149,15 @@ async def create_claim(
             detail="At least one evidence artifact file must be uploaded.",
         )
 
+    if current_user.role == UserRole.CLAIMANT:
+        bound_claimant_id: str | None = _resolve_claimant_id(current_user)
+    else:
+        bound_claimant_id = claimant_id.strip() if claimant_id and claimant_id.strip() else None
+
     claim = Claim(
         domain=domain,
         status=ClaimStatus.PENDING,
-        claimant_id=claimant_id.strip() if claimant_id else None,
+        claimant_id=bound_claimant_id,
         policy_start_date=policy_start_date.strip() if policy_start_date else None,
     )
     session.add(claim)
@@ -190,7 +228,15 @@ async def create_claim(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Persisted claim could not be reloaded.",
         )
-    return _claim_to_status_response(persisted_claim)
+    response = _claim_to_status_response(persisted_claim)
+    if normalized_idem_key is not None:
+        await store_idempotent_claim_response(
+            redis_client,
+            user_id=current_user.id,
+            idempotency_key=normalized_idem_key,
+            response=response,
+        )
+    return response
 
 
 def _parse_payout_breakdown(
@@ -287,12 +333,18 @@ def _claim_to_queue_item(claim: Claim) -> ReviewQueueItem:
     response_model=ReviewQueueResponse,
 )
 async def list_all_claims(
+    current_user: UserPublic = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> ReviewQueueResponse:
-    """Return all claims ordered by most recently updated."""
-    claims_iter = await session.scalars(
-        select(Claim).order_by(Claim.updated_at.desc())
-    )
+    """Return claims scoped by role: all claims for ADJUSTER, own claims for CLAIMANT."""
+    stmt = select(Claim).order_by(Claim.updated_at.desc())
+    if current_user.role == UserRole.CLAIMANT:
+        stmt = (
+            select(Claim)
+            .where(Claim.claimant_id == _resolve_claimant_id(current_user))
+            .order_by(Claim.updated_at.desc())
+        )
+    claims_iter = await session.scalars(stmt)
     items = [_claim_to_queue_item(claim) for claim in claims_iter]
     return ReviewQueueResponse(items=items, total=len(items))
 
@@ -302,9 +354,10 @@ async def list_all_claims(
     response_model=ReviewQueueResponse,
 )
 async def get_review_queue(
+    _current_user: UserPublic = Depends(require_role(UserRole.ADJUSTER)),
     session: AsyncSession = Depends(get_db_session),
 ) -> ReviewQueueResponse:
-    """Return all claims currently paused at AWAITING_HUMAN_REVIEW."""
+    """Return all claims currently paused at AWAITING_HUMAN_REVIEW (ADJUSTER only)."""
     claims_iter = await session.scalars(
         select(Claim)
         .where(Claim.status == ClaimStatus.AWAITING_HUMAN_REVIEW)
@@ -321,6 +374,7 @@ async def get_review_queue(
 async def submit_adjuster_review(
     claim_id: UUID,
     payload: AdjusterDecisionRequest,
+    _current_user: UserPublic = Depends(require_role(UserRole.ADJUSTER)),
     session: AsyncSession = Depends(get_db_session),
     graph: CompiledStateGraph = Depends(get_hitl_graph),
 ) -> EvidenceInvestigationReport:
@@ -376,6 +430,7 @@ async def submit_adjuster_review(
 )
 async def get_claim(
     claim_id: UUID,
+    current_user: UserPublic = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> ClaimStatusResponse:
     """Retrieve claim status and uploaded evidence metadata by claim ID."""
@@ -388,5 +443,13 @@ async def get_claim(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Claim {claim_id} not found.",
+        )
+    if (
+        current_user.role == UserRole.CLAIMANT
+        and claim.claimant_id != _resolve_claimant_id(current_user)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to access this claim.",
         )
     return _claim_to_status_response(claim)

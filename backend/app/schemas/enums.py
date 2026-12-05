@@ -34,3 +34,10 @@ class ClaimStatus(str, Enum):
     AWAITING_HUMAN_REVIEW = "AWAITING_HUMAN_REVIEW"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
+
+
+class UserRole(str, Enum):
+    """Supported RBAC roles for VeriClaim API users."""
+
+    CLAIMANT = "CLAIMANT"
+    ADJUSTER = "ADJUSTER"

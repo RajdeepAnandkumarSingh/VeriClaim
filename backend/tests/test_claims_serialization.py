@@ -10,15 +10,18 @@ from app.api.claims import (
     _claim_to_status_response,
     _parse_payout_breakdown,
 )
+from app.core.auth import get_current_user
 from app.core.database import get_db_session
 from app.main import app
 from app.models.claim import Claim
+from app.schemas.auth import UserPublic
 from app.schemas.claim import (
     ClaimDomain,
     ClaimStatus,
     ClaimStatusResponse,
     ReviewQueueResponse,
 )
+from app.schemas.enums import UserRole
 from app.schemas.mcp_tools import DeterministicPayoutResponse
 
 
@@ -108,7 +111,17 @@ async def test_claims_endpoints_return_200_for_partial_payout_breakdown() -> Non
     async def _override_db() -> object:
         yield _FakeSession(claim)
 
+    async def _override_adjuster() -> UserPublic:
+        return UserPublic(
+            id=uuid4(),
+            email="adjuster@vericlaim.demo",
+            full_name="Demo Adjuster",
+            role=UserRole.ADJUSTER,
+            claimant_id=None,
+        )
+
     app.dependency_overrides[get_db_session] = _override_db
+    app.dependency_overrides[get_current_user] = _override_adjuster
     try:
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://testserver"

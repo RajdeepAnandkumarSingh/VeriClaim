@@ -158,15 +158,29 @@ async def test_claims_ingestion_and_worker_pipeline() -> None:
                 assert health_resp.status_code == 200
                 assert health_resp.json() == {"status": "ok"}
 
+                login_resp = await client.post(
+                    "/api/v1/auth/login",
+                    json={
+                        "email": "claimant@vericlaim.demo",
+                        "password": "Claimant123!",
+                    },
+                )
+                assert login_resp.status_code == 200, login_resp.text
+                auth_headers = {
+                    "Authorization": f"Bearer {login_resp.json()['access_token']}"
+                }
+
                 empty_resp = await client.post(
                     "/api/v1/claims",
                     data={"domain": ClaimDomain.AUTO.value},
+                    headers=auth_headers,
                 )
                 assert empty_resp.status_code == 422
 
                 post_resp = await client.post(
                     "/api/v1/claims",
                     data={"domain": ClaimDomain.AUTO.value},
+                    headers=auth_headers,
                     files={
                         "damage_photo": ("damage.png", damage_bytes, "image/png"),
                         "invoice_bill": ("invoice.pdf", invoice_bytes, "application/pdf"),
@@ -207,14 +221,20 @@ async def test_claims_ingestion_and_worker_pipeline() -> None:
                     == damage_bytes
                 )
 
-                get_resp = await client.get(f"/api/v1/claims/{created_claim_id}")
+                get_resp = await client.get(
+                    f"/api/v1/claims/{created_claim_id}",
+                    headers=auth_headers,
+                )
                 assert get_resp.status_code == 200
                 fetched = ClaimStatusResponse.model_validate(get_resp.json())
                 assert fetched.claim_id == created_claim_id
                 assert fetched.status == ClaimStatus.PENDING
                 assert len(fetched.artifacts) == 4
 
-                missing_resp = await client.get(f"/api/v1/claims/{uuid4()}")
+                missing_resp = await client.get(
+                    f"/api/v1/claims/{uuid4()}",
+                    headers=auth_headers,
+                )
                 assert missing_resp.status_code == 404
 
                 raw_worker_result = await asyncio.to_thread(
@@ -234,7 +254,10 @@ async def test_claims_ingestion_and_worker_pipeline() -> None:
                     worker_result.status,
                 ]
 
-                post_worker_get = await client.get(f"/api/v1/claims/{created_claim_id}")
+                post_worker_get = await client.get(
+                    f"/api/v1/claims/{created_claim_id}",
+                    headers=auth_headers,
+                )
                 assert post_worker_get.status_code == 200
                 extracted_claim = ClaimStatusResponse.model_validate(post_worker_get.json())
                 assert extracted_claim.status == worker_result.status

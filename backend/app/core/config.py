@@ -108,6 +108,10 @@ class Settings(BaseSettings):
     # CORS
     cors_origins: str = Field(default="")
 
+    # Authentication & RBAC (JWT)
+    jwt_secret_key: str = "vericlaim-dev-secret-change-in-prod"
+    jwt_expire_minutes: int = 1440
+
     # ── Resolved Properties ───────────────────────────────────────────────
 
     @property

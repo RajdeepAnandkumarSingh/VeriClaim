@@ -16,6 +16,7 @@ from qdrant_client import AsyncQdrantClient
 
 from app.agents.claim_graph import ClaimGraphDependencies, create_claim_graph
 from app.api.claims import get_hitl_graph, router as claims_router
+from app.core.auth import get_current_user
 from app.core.config import Settings
 from app.core.database import get_db_session
 from app.main import app
@@ -30,6 +31,7 @@ from app.mcp_servers.payout_ledger_server import (
 )
 from app.models.claim import Claim, EvidenceItem, SettlementAuditRecord
 from app.schemas.agent import EvidenceInvestigationReport
+from app.schemas.auth import UserPublic
 from app.schemas.claim import (
     AdjusterDecisionRequest,
     ArtifactType,
@@ -38,6 +40,7 @@ from app.schemas.claim import (
     ClaimStatusResponse,
     ReviewQueueResponse,
 )
+from app.schemas.enums import UserRole
 from app.schemas.extraction import InvoiceExtraction, UnifiedClaimFacts
 from app.schemas.mcp_tools import (
     DuplicateImageHashRequest,
@@ -485,8 +488,18 @@ async def test_hitl_review_queue_and_adjuster_approval_e2e() -> None:
     async def _override_hitl_graph():
         yield create_claim_graph(dependencies=graph_deps, checkpointer=shared_checkpointer)
 
+    async def _override_adjuster() -> UserPublic:
+        return UserPublic(
+            id=uuid4(),
+            email="adjuster@vericlaim.demo",
+            full_name="Demo Adjuster",
+            role=UserRole.ADJUSTER,
+            claimant_id=None,
+        )
+
     app.dependency_overrides[get_db_session] = _override_db_session
     app.dependency_overrides[get_hitl_graph] = _override_hitl_graph
+    app.dependency_overrides[get_current_user] = _override_adjuster
 
     try:
         # 1. Worker processes claim: extraction + RAG + Neo4j + LangGraph -> pauses at AWAITING_HUMAN_REVIEW
