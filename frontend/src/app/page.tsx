@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AdjusterWorkbench } from "@/components/AdjusterWorkbench";
 import { AuthView } from "@/components/AuthView";
 import { CustomerPortal } from "@/components/CustomerPortal";
+import { StripeRibbonBackground } from "@/components/StripeRibbonBackground";
 import { useAuth } from "@/context/AuthContext";
 import { checkApiHealth } from "@/lib/api";
 
@@ -47,6 +48,9 @@ export default function HomePage() {
 
   return (
     <div className={isLanding ? "landing-viewport" : "workspace-viewport"}>
+      {!isLanding && !initializing && user && (
+        <StripeRibbonBackground variant="ambient" />
+      )}
       <header className={`topbar ${isLanding ? "topbar-landing" : ""}`}>
         <div className="topbar-inner">
           <div className="topbar-left">

@@ -89,8 +89,21 @@ h4,
 }
 
 .workspace-viewport {
+  position: relative;
   min-height: 100vh;
   background-color: var(--bg-canvas);
+}
+
+@keyframes tricolorAccentFlow {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
 }
 
 .topbar {
@@ -101,6 +114,22 @@ h4,
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border-hairline);
+}
+
+.topbar::before {
+  content: "";
+  display: block;
+  width: 100%;
+  height: 3px;
+  background: linear-gradient(90deg, #635bff, #ff7a18, #ff3d9a, #635bff);
+  background-size: 200% 100%;
+  animation: tricolorAccentFlow 8s ease infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .topbar::before {
+    animation: none;
+  }
 }
 
 .topbar-landing {
@@ -236,6 +265,8 @@ h4,
 /* ── Main Layout & Cards ─────────────────────────────────────────────── */
 
 .main-container {
+  position: relative;
+  z-index: 1;
   max-width: 1400px;
   margin: 0 auto;
   padding: 1.5rem;
@@ -289,6 +320,19 @@ h4,
   padding: 1.35rem;
   box-shadow: var(--shadow-card);
   transition: box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.workspace-viewport .card {
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(227, 232, 238, 0.9);
+}
+
+.workspace-viewport .claim-list-item {
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
 }
 
 .card-title {
@@ -387,7 +431,29 @@ h4,
   font-family: inherit;
   font-size: 0.8rem;
   color: var(--ink-secondary);
-  max-width: 60%;
+  max-width: 65%;
+  min-width: 0;
+}
+
+.file-box input[type="file"]::file-selector-button,
+.file-box input[type="file"]::-webkit-file-upload-button {
+  background: #ffffff;
+  border: 1px solid #d8dee6;
+  border-radius: 6px;
+  padding: 6px 12px;
+  margin-right: 0.65rem;
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: #0a2540;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.file-box input[type="file"]::file-selector-button:hover,
+.file-box input[type="file"]::-webkit-file-upload-button:hover {
+  border-color: #635bff;
+  background: #fafaff;
 }
 
 .file-box.attached {
@@ -931,6 +997,16 @@ h4,
   pointer-events: none;
   z-index: 0;
   overflow: hidden;
+}
+
+.stripe-ribbon-layer.ambient {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0.22;
+  pointer-events: none;
+  z-index: 0;
 }
 
 .stripe-ribbon-canvas {

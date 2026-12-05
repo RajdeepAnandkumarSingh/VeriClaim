@@ -66,7 +66,13 @@ const RIBBON_WAVES: RibbonWaveConfig[] = [
   },
 ];
 
-export function StripeRibbonBackground() {
+interface StripeRibbonBackgroundProps {
+  variant?: "hero" | "ambient";
+}
+
+export function StripeRibbonBackground({
+  variant = "hero",
+}: StripeRibbonBackgroundProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -178,13 +184,15 @@ export function StripeRibbonBackground() {
         drawWave(wave, t);
       }
 
-      // Soft left-edge & top-edge white feathering so editorial text stays high-contrast
-      const leftMask = ctx.createLinearGradient(0, 0, width * 0.34, 0);
-      leftMask.addColorStop(0, "rgba(255, 255, 255, 1)");
-      leftMask.addColorStop(0.55, "rgba(255, 255, 255, 0.72)");
-      leftMask.addColorStop(1, "rgba(255, 255, 255, 0)");
-      ctx.fillStyle = leftMask;
-      ctx.fillRect(0, 0, width * 0.36, height);
+      // Soft left-edge white feathering in hero mode so editorial text stays high-contrast
+      if (variant === "hero") {
+        const leftMask = ctx.createLinearGradient(0, 0, width * 0.34, 0);
+        leftMask.addColorStop(0, "rgba(255, 255, 255, 1)");
+        leftMask.addColorStop(0.55, "rgba(255, 255, 255, 0.72)");
+        leftMask.addColorStop(1, "rgba(255, 255, 255, 0)");
+        ctx.fillStyle = leftMask;
+        ctx.fillRect(0, 0, width * 0.36, height);
+      }
 
       if (!reducedMotion) {
         rafId = window.requestAnimationFrame(renderFrame);
@@ -210,10 +218,13 @@ export function StripeRibbonBackground() {
         window.removeEventListener("resize", resize);
       }
     };
-  }, []);
+  }, [variant]);
 
   return (
-    <div className="stripe-ribbon-layer" aria-hidden="true">
+    <div
+      className={`stripe-ribbon-layer ${variant === "ambient" ? "ambient" : ""}`}
+      aria-hidden="true"
+    >
       <canvas ref={canvasRef} className="stripe-ribbon-canvas" />
     </div>
   );
