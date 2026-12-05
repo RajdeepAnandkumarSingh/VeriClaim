@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -14,10 +15,21 @@ from app.services.storage import get_storage_service
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    """Initialize PostgreSQL tables and MinIO buckets on startup."""
-    await init_db()
-    storage = get_storage_service()
-    await storage.ensure_bucket_exists()
+    try:
+        print("STARTUP: initializing database...", flush=True)
+        await asyncio.wait_for(init_db(), timeout=20.0)
+        print("STARTUP: database ready.", flush=True)
+    except Exception as exc:
+        print(f"STARTUP WARNING: init_db skipped: {exc!r}", flush=True)
+
+    try:
+        print("STARTUP: checking storage bucket...", flush=True)
+        storage = get_storage_service()
+        await asyncio.wait_for(storage.ensure_bucket_exists(), timeout=15.0)
+        print("STARTUP: storage ready.", flush=True)
+    except Exception as exc:
+        print(f"STARTUP WARNING: storage check skipped: {exc!r}", flush=True)
+
     try:
         yield
     finally:
