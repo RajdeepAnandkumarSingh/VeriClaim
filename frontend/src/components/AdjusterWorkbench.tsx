@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 
+import { useAuth } from "@/context/AuthContext";
 import {
   getAllClaims,
   getReviewQueue,
@@ -34,6 +35,7 @@ function deriveDisplayBadge(item: ReviewQueueItem): {
 }
 
 export function AdjusterWorkbench() {
+  const { user } = useAuth();
   const [filter, setFilter] = useState<QueueFilter>("ALL");
   const [allClaims, setAllClaims] = useState<ReviewQueueItem[]>([]);
   const [reviewQueue, setReviewQueue] = useState<ReviewQueueItem[]>([]);
@@ -115,7 +117,7 @@ export function AdjusterWorkbench() {
         decision,
         adjusted_amount: parsedOverride,
         reviewer_notes: reviewerNotes.trim() || `Adjuster submitted ${decision}`,
-        reviewer_id: "adjuster-workbench-ui",
+        reviewer_id: user?.email ?? "adjuster-workbench-ui",
       });
       setDecisionResult(report);
       await loadClaims();

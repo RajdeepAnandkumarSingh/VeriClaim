@@ -3,13 +3,13 @@
 import { useEffect, useState } from "react";
 
 import { AdjusterWorkbench } from "@/components/AdjusterWorkbench";
+import { AuthView } from "@/components/AuthView";
 import { CustomerPortal } from "@/components/CustomerPortal";
+import { useAuth } from "@/context/AuthContext";
 import { checkApiHealth } from "@/lib/api";
 
-type Workspace = "customer" | "adjuster";
-
 export default function HomePage() {
-  const [workspace, setWorkspace] = useState<Workspace>("customer");
+  const { user, initializing, logout } = useAuth();
   const [apiOnline, setApiOnline] = useState<boolean | null>(null);
 
   useEffect(() => {
@@ -36,41 +36,66 @@ export default function HomePage() {
             </div>
           </div>
 
-          <nav className="nav-tabs" aria-label="Workspace Switcher">
-            <button
-              type="button"
-              className={`nav-tab ${workspace === "customer" ? "active" : ""}`}
-              onClick={() => setWorkspace("customer")}
-            >
-              Customer Portal
-            </button>
-            <button
-              type="button"
-              className={`nav-tab ${workspace === "adjuster" ? "active" : ""}`}
-              onClick={() => setWorkspace("adjuster")}
-            >
-              Adjuster Review Workbench
-            </button>
-          </nav>
+          <div className="topbar-actions">
+            {user && (
+              <div className="user-identity" aria-label="Signed-in user">
+                <div className="user-identity-text">
+                  <span className="user-name">{user.full_name}</span>
+                  <span className="user-email mono">{user.email}</span>
+                </div>
+                <span
+                  className={`badge ${
+                    user.role === "ADJUSTER" ? "badge-domain" : "badge-clean"
+                  }`}
+                >
+                  {user.role}
+                </span>
+              </div>
+            )}
 
-          <div className="health-pill">
-            <span
-              className={`dot ${apiOnline ? "online" : "offline"}`}
-              aria-hidden="true"
-            />
-            <span>
-              {apiOnline === null
-                ? "Checking API..."
-                : apiOnline
-                  ? "FastAPI Connected"
-                  : "API Offline (localhost:8000)"}
-            </span>
+            <div className="health-pill">
+              <span
+                className={`dot ${apiOnline ? "online" : "offline"}`}
+                aria-hidden="true"
+              />
+              <span>
+                {apiOnline === null
+                  ? "Checking API..."
+                  : apiOnline
+                    ? "FastAPI Connected"
+                    : "API Offline"}
+              </span>
+            </div>
+
+            {user && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={logout}
+              >
+                Sign Out
+              </button>
+            )}
           </div>
         </div>
       </header>
 
       <main className="main-container">
-        {workspace === "customer" ? <CustomerPortal /> : <AdjusterWorkbench />}
+        {initializing ? (
+          <div className="auth-shell">
+            <div className="card auth-card">
+              <p className="card-subtitle" style={{ margin: 0, textAlign: "center" }}>
+                Validating session...
+              </p>
+            </div>
+          </div>
+        ) : !user ? (
+          <AuthView />
+        ) : user.role === "ADJUSTER" ? (
+          <AdjusterWorkbench />
+        ) : (
+          <CustomerPortal />
+        )}
       </main>
     </div>
   );
