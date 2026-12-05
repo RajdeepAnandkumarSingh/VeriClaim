@@ -322,6 +322,7 @@ async def execute_claim_packet_pipeline(
                     if strict_mode:
                         raise
                     warnings.append(f"DAMAGE_PHOTO extraction failed: {exc}")
+                    print(f"EXTRACTION ERROR: {exc!r}", flush=True)
 
             # 2. INVOICE_BILL extraction
             for invoice_item in artifacts_by_type.get(ArtifactType.INVOICE_BILL, []):
@@ -333,6 +334,7 @@ async def execute_claim_packet_pipeline(
                     if strict_mode:
                         raise
                     warnings.append(f"INVOICE_BILL extraction failed: {exc}")
+                    print(f"EXTRACTION ERROR: {exc!r}", flush=True)
 
             # 3. VOICE_NOTE transcription & claim extraction
             for voice_item in artifacts_by_type.get(ArtifactType.VOICE_NOTE, []):
@@ -347,6 +349,7 @@ async def execute_claim_packet_pipeline(
                     if strict_mode:
                         raise
                     warnings.append(f"VOICE_NOTE extraction failed: {exc}")
+                    print(f"EXTRACTION ERROR: {exc!r}", flush=True)
 
             # 4. POLICY_PDF parsing, Policy Hybrid RAG indexing, and clause retrieval
             for policy_item in artifacts_by_type.get(ArtifactType.POLICY_PDF, []):

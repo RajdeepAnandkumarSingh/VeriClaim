@@ -89,8 +89,8 @@ class Settings(BaseSettings):
 
     # Multimodal Extraction / LLMs / Local Whisper / Routing & Semantic Cache
     gemini_api_key: str = Field(default="")
-    gemini_vision_model: str = "gemini-2.5-flash"
-    gemini_text_model: str = "gemini-2.5-flash"
+    gemini_vision_model: str = "gemini-3.5-flash-lite"
+    gemini_text_model: str = "gemini-3.5-flash-lite"
     anthropic_api_key: str = Field(default="")
     anthropic_model: str = "claude-3-5-sonnet-latest"
     vllm_base_url: str = Field(default="")
