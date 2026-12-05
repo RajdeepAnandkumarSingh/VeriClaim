@@ -2,6 +2,7 @@ import json
 import re
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -134,15 +135,48 @@ class Settings(BaseSettings):
     def postgres_psycopg_dsn(self) -> str:
         """Return the psycopg PostgreSQL connection DSN for LangGraph checkpointing.
 
-        Prefers DATABASE_URL when set, rewriting the scheme to plain postgresql://.
+        Prefers DATABASE_URL when set, rewriting the scheme to plain postgresql://
+        and normalizing asyncpg-style ``ssl`` query params into libpq ``sslmode``.
         """
         if self.database_url.strip():
             raw = self.database_url.strip()
             dsn = re.sub(r"^postgres(ql)?(\+[a-z0-9]+)?://", "postgresql://", raw)
-            return dsn
-        return (
-            f"postgresql://{self.postgres_user}:{self.postgres_password}"
-            f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
+        else:
+            dsn = (
+                f"postgresql://{self.postgres_user}:{self.postgres_password}"
+                f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
+            )
+
+        parts = urlsplit(dsn)
+        raw_params = parse_qsl(parts.query, keep_blank_values=True)
+        has_sslmode = any(key == "sslmode" for key, _ in raw_params)
+
+        normalized_params: list[tuple[str, str]] = []
+        ssl_value: str | None = None
+        for key, value in raw_params:
+            if key == "ssl":
+                ssl_value = value
+                continue
+            normalized_params.append((key, value))
+
+        if ssl_value is not None and not has_sslmode:
+            lowered = ssl_value.strip().lower()
+            if lowered in {"true", "1", "require"}:
+                sslmode_value = "require"
+            elif lowered in {"false", "0"}:
+                sslmode_value = "disable"
+            else:
+                sslmode_value = ssl_value
+            normalized_params.append(("sslmode", sslmode_value))
+
+        return urlunsplit(
+            (
+                parts.scheme,
+                parts.netloc,
+                parts.path,
+                urlencode(normalized_params),
+                parts.fragment,
+            )
         )
 
     @property
