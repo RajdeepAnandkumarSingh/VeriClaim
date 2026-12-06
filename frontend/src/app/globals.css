@@ -716,6 +716,18 @@ h4,
   border: 1px solid rgba(99, 91, 255, 0.2);
 }
 
+.badge-security {
+  background: rgba(139, 92, 246, 0.12);
+  color: #5b21b6;
+  border: 1px solid rgba(139, 92, 246, 0.3);
+}
+
+.badge-quality {
+  background: var(--bg-pill);
+  color: var(--ink-secondary);
+  border: 1px solid var(--border-hairline);
+}
+
 /* ── Alerts & Callouts ───────────────────────────────────────────────── */
 
 .alert {
@@ -724,6 +736,12 @@ h4,
   font-size: 0.84rem;
   margin-bottom: 0.75rem;
   border: 1px solid transparent;
+}
+
+.alert-security {
+  background: rgba(139, 92, 246, 0.08);
+  border-color: rgba(139, 92, 246, 0.28);
+  color: #4c1d95;
 }
 
 .alert-warning {

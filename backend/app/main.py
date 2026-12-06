@@ -60,7 +60,7 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*", "Authorization", "Content-Type", "Idempotency-Key"],
-        expose_headers=["Retry-After"],
+        expose_headers=["Retry-After", "Content-Disposition", "X-Audit-Payload-SHA256"],
     )
     application.include_router(auth_router, prefix=settings.api_v1_prefix)
     application.include_router(claims_router, prefix=settings.api_v1_prefix)

@@ -270,14 +270,17 @@ def should_trigger_hitl(
     eligible_payout: float,
     contradictions: list[ContradictionFinding],
     injection_detected: bool = False,
+    security_risk_flag: bool = False,
 ) -> bool:
-    """Return True when fraud risk, payout threshold, prompt injection, or severe contradictions require HITL."""
+    """Return True when fraud risk, security flag, payout threshold, or severe contradictions require HITL."""
     has_severe = any(
         c.severity in {ContradictionSeverity.HIGH, ContradictionSeverity.CRITICAL}
+        and c.contradiction_type != ContradictionType.PROMPT_INJECTION
         for c in contradictions
     )
     return (
         injection_detected
+        or security_risk_flag
         or fraud_score >= 0.65
         or eligible_payout >= 25000.0
         or has_severe
@@ -443,9 +446,20 @@ def create_claim_graph(
             invoice_extraction=facts.invoice_extraction,
             voice_transcript=facts.voice_transcript,
             policy_start_date=state.policy_start_date,
+            claim_created_at=state.claim_created_at,
             graph_fraud_report=graph_report,
         )
         findings: list[ContradictionFinding] = list(contradiction_report.contradictions)
+
+        existing_types = {f.contradiction_type for f in findings}
+        for prior_finding in state.contradictions:
+            if prior_finding.contradiction_type in {
+                ContradictionType.HIGH_VENDOR_VELOCITY,
+                ContradictionType.VENDOR_CLAIMANT_COLLUSION,
+                ContradictionType.EARLY_POLICY_INCEPTION_CLAIM,
+            } and prior_finding.contradiction_type not in existing_types:
+                findings.append(prior_finding)
+                existing_types.add(prior_finding.contradiction_type)
 
         if vendor_history is not None and (
             vendor_history.is_suspicious or vendor_history.rejection_rate >= 0.5
@@ -470,56 +484,106 @@ def create_claim_graph(
             )
 
         if exif_timeline is not None and not exif_timeline.is_consistent:
-            has_timeline_finding = any(
-                f.contradiction_type == ContradictionType.TIMELINE_EXIF_ANOMALY
-                for f in findings
-            )
-            if not has_timeline_finding:
-                score = 0.90 if (exif_timeline.is_post_dated or "EXIF_BEFORE_POLICY_START" in exif_timeline.flags) else 0.60
-                findings.append(
-                    ContradictionFinding(
-                        contradiction_type=ContradictionType.TIMELINE_EXIF_ANOMALY,
-                        severity=(
-                            ContradictionSeverity.CRITICAL
-                            if score >= 0.85
-                            else ContradictionSeverity.MEDIUM
-                        ),
-                        severity_score=score,
-                        title="EXIF timeline anomaly flagged by MCP forensics",
-                        description=exif_timeline.summary,
-                        modalities=["DAMAGE_PHOTO", "MCP_FORENSICS"],
-                        evidence={"flags": ", ".join(exif_timeline.flags)},
-                    )
+            timeline_anomaly_flags = [
+                flag
+                for flag in exif_timeline.flags
+                if flag not in {"EXIF_TIMESTAMP_STRIPPED", "EXIF_TIMESTAMP_UNPARSEABLE"}
+            ]
+            if timeline_anomaly_flags:
+                has_timeline_finding = any(
+                    f.contradiction_type == ContradictionType.TIMELINE_EXIF_ANOMALY
+                    for f in findings
                 )
+                if not has_timeline_finding:
+                    score = (
+                        0.90
+                        if (
+                            exif_timeline.is_post_dated
+                            or "EXIF_BEFORE_POLICY_START" in timeline_anomaly_flags
+                        )
+                        else 0.60
+                    )
+                    findings.append(
+                        ContradictionFinding(
+                            contradiction_type=ContradictionType.TIMELINE_EXIF_ANOMALY,
+                            severity=(
+                                ContradictionSeverity.CRITICAL
+                                if score >= 0.85
+                                else ContradictionSeverity.MEDIUM
+                            ),
+                            severity_score=score,
+                            title="EXIF timeline anomaly flagged by MCP forensics",
+                            description=exif_timeline.summary,
+                            modalities=["DAMAGE_PHOTO", "MCP_FORENSICS"],
+                            evidence={"flags": ", ".join(exif_timeline.flags)},
+                        )
+                    )
+            elif exif_timeline.is_stripped:
+                has_quality_warning = any(
+                    f.contradiction_type == ContradictionType.EVIDENCE_QUALITY_WARNING
+                    for f in findings
+                )
+                if not has_quality_warning:
+                    findings.append(
+                        ContradictionFinding(
+                            contradiction_type=ContradictionType.EVIDENCE_QUALITY_WARNING,
+                            severity=ContradictionSeverity.LOW,
+                            severity_score=0.0,
+                            title="Evidence quality warning: missing EXIF metadata",
+                            description=(
+                                "Missing EXIF metadata is an evidence-quality warning "
+                                "(commonly stripped by messaging apps or screenshots) "
+                                "rather than proof of image manipulation."
+                            ),
+                            modalities=["DAMAGE_PHOTO", "MCP_FORENSICS"],
+                            evidence={
+                                "exif_flags": ", ".join(exif_timeline.flags),
+                                "warning_category": "evidence_quality",
+                            },
+                        )
+                    )
 
-        max_score = max((f.severity_score for f in findings), default=0.0)
-        extra_boost = min(0.15, max(0, len(findings) - 1) * 0.04) if findings else 0.0
-        base_fraud_score = min(1.0, max_score + extra_boost)
+        fraud_findings = [
+            f
+            for f in findings
+            if f.contradiction_type
+            not in {
+                ContradictionType.EVIDENCE_QUALITY_WARNING,
+                ContradictionType.PROMPT_INJECTION,
+            }
+        ]
+        max_score = max((f.severity_score for f in fraud_findings), default=0.0)
+        extra_boost = (
+            min(0.15, max(0, len(fraud_findings) - 1) * 0.04) if fraud_findings else 0.0
+        )
+        fraud_score = round(min(1.0, max_score + extra_boost), 4)
 
-        if security_scan.injection_detected:
+        security_risk_flag = bool(security_scan.security_risk_flag or security_scan.injection_detected)
+        security_flags = list(security_scan.security_flags)
+        if security_risk_flag and not security_flags:
+            security_flags = ["OWASP_LLM01_DETECTED"]
+
+        if security_risk_flag:
             record_fraud_flag("prompt_injection")
             findings.append(
                 ContradictionFinding(
                     contradiction_type=ContradictionType.PROMPT_INJECTION,
                     severity=ContradictionSeverity.CRITICAL,
-                    severity_score=0.90,
-                    title="Adversarial prompt injection detected in untrusted claim artifact",
+                    severity_score=0.0,
+                    title="Security review flag: OWASP LLM01 prompt injection detected",
                     description=(
                         "OWASP LLM01 PromptInjectionGuard flagged suspicious instruction/delimiter "
-                        "patterns in uploaded evidence."
+                        "patterns in uploaded evidence. Routed to human review independently of fraud_score."
                     ),
                     modalities=sorted({f.source for f in security_scan.findings}),
                     evidence={
+                        "security_flag": "OWASP_LLM01_DETECTED",
                         "patterns": ", ".join(f.pattern_name for f in security_scan.findings),
                         "excerpts": " | ".join(f.matched_excerpt for f in security_scan.findings),
                     },
                 )
             )
 
-        fraud_score = round(
-            min(1.0, base_fraud_score + security_scan.fraud_score_penalty),
-            4,
-        )
         if fraud_score >= 0.65:
             record_fraud_flag("high_fraud_score")
 
@@ -537,10 +601,12 @@ def create_claim_graph(
         routing_decision = await model_router.route_and_categorize(
             ModelRoutingRequest(
                 task_type=(
-                    "CONTRADICTION_REASONING" if findings else "LINE_ITEM_CATEGORIZATION"
+                    "CONTRADICTION_REASONING"
+                    if (fraud_findings or security_risk_flag)
+                    else "LINE_ITEM_CATEGORIZATION"
                 ),
                 claimed_amount=claimed_amount,
-                contradiction_count=len(findings),
+                contradiction_count=len(fraud_findings),
                 line_items=line_items,
             )
         )
@@ -549,6 +615,8 @@ def create_claim_graph(
             "contradictions": findings,
             "fraud_score": fraud_score,
             "injection_detected": security_scan.injection_detected,
+            "security_risk_flag": security_risk_flag,
+            "security_flags": security_flags,
             "routed_tier": routing_decision.routed_tier,
             "audit_trail": [
                 AuditTrailEntry(
@@ -557,9 +625,11 @@ def create_claim_graph(
                     timestamp=_now_utc(),
                     details={
                         "fraud_score": f"{fraud_score:.4f}",
-                        "contradictions_count": str(len(findings)),
+                        "contradictions_count": str(len(fraud_findings)),
                         "duplicate_matches": str(len(duplicate_matches)),
                         "injection_detected": str(security_scan.injection_detected).lower(),
+                        "security_risk_flag": str(security_risk_flag).lower(),
+                        "security_flags": ",".join(security_flags),
                         "routed_tier": routing_decision.routed_tier,
                         "routing_provider": routing_decision.provider,
                     },
@@ -623,6 +693,7 @@ def create_claim_graph(
             eligible_payout=eligible_payout,
             contradictions=state.contradictions,
             injection_detected=state.injection_detected,
+            security_risk_flag=state.security_risk_flag,
         )
         if not needs_review:
             return {
@@ -752,6 +823,7 @@ def create_claim_graph(
                 "routed_tier": state.routed_tier,
                 "cache_hit": str(state.cache_hit).lower(),
                 "injection_detected": str(state.injection_detected).lower(),
+                "security_risk_flag": str(state.security_risk_flag).lower(),
             },
         )
         complete_trail = [*state.audit_trail, final_entry]
@@ -769,6 +841,8 @@ def create_claim_graph(
             routed_tier=state.routed_tier,
             cache_hit=state.cache_hit,
             injection_detected=state.injection_detected,
+            security_risk_flag=state.security_risk_flag,
+            security_flags=state.security_flags,
             policy_citations=citations,
             contradictions=state.contradictions,
             payout_breakdown=state.payout_breakdown,

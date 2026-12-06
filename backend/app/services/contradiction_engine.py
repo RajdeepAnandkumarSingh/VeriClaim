@@ -149,6 +149,7 @@ class ContradictionEngine:
         invoice_extraction: InvoiceExtraction | None = None,
         voice_transcript: VoiceTranscript | None = None,
         policy_start_date: str | None = None,
+        claim_created_at: datetime | date | None = None,
         graph_fraud_report: GraphFraudReport | None = None,
     ) -> ContradictionReport:
         """Detect visual-invoice, audio-document, EXIF/timeline, and graph fraud contradictions."""
@@ -302,8 +303,46 @@ class ContradictionEngine:
                     )
                 )
 
-        # 3. Timeline / EXIF Anomalies
+        # 3. Timeline / EXIF Anomalies & Early-Inception Velocity
         policy_start = _parse_iso_or_exif_date(policy_start_date)
+        spoken_incident_date = (
+            _parse_iso_or_exif_date(voice_transcript.claimed_incident_date)
+            if voice_transcript is not None
+            else None
+        )
+        submission_date = (
+            claim_created_at.date()
+            if isinstance(claim_created_at, datetime)
+            else claim_created_at
+        )
+        inception_ref_date = spoken_incident_date or submission_date
+        if policy_start is not None and inception_ref_date is not None:
+            days_since_inception = (inception_ref_date - policy_start).days
+            if 0 <= days_since_inception <= 30:
+                score = 0.55
+                findings.append(
+                    ContradictionFinding(
+                        contradiction_type=ContradictionType.EARLY_POLICY_INCEPTION_CLAIM,
+                        severity=ContradictionSeverity.MEDIUM,
+                        severity_score=score,
+                        title="Early policy inception claim velocity indicator",
+                        description=(
+                            f"Claim incident/submission date ({inception_ref_date.isoformat()}) occurred "
+                            f"{days_since_inception} day(s) after policy start date "
+                            f"({policy_start.isoformat()}), within the 30-day early-inception window."
+                        ),
+                        modalities=[
+                            "POLICY_PDF",
+                            "VOICE_NOTE" if spoken_incident_date is not None else "CLAIM_SUBMISSION",
+                        ],
+                        evidence={
+                            "policy_start_date": policy_start.isoformat(),
+                            "reference_date": inception_ref_date.isoformat(),
+                            "days_since_policy_start": str(days_since_inception),
+                        },
+                    )
+                )
+
         invoice_date_val = (
             _parse_iso_or_exif_date(invoice_extraction.invoice_date)
             if invoice_extraction is not None
@@ -370,16 +409,22 @@ class ContradictionEngine:
                     )
                 )
             elif exif.is_stripped:
-                score = 0.55
                 findings.append(
                     ContradictionFinding(
-                        contradiction_type=ContradictionType.TIMELINE_EXIF_ANOMALY,
-                        severity=_score_to_severity(score),
-                        severity_score=score,
-                        title="EXIF metadata stripped from damage photo",
-                        description="DAMAGE_PHOTO is missing EXIF metadata or capture timestamps.",
+                        contradiction_type=ContradictionType.EVIDENCE_QUALITY_WARNING,
+                        severity=ContradictionSeverity.LOW,
+                        severity_score=0.0,
+                        title="Evidence quality warning: missing EXIF metadata",
+                        description=(
+                            "Missing EXIF metadata is an evidence-quality warning "
+                            "(commonly stripped by messaging apps or screenshots) "
+                            "rather than proof of image manipulation."
+                        ),
                         modalities=["DAMAGE_PHOTO"],
-                        evidence={"exif_flags": ", ".join(exif.flags)},
+                        evidence={
+                            "exif_flags": ", ".join(exif.flags),
+                            "warning_category": "evidence_quality",
+                        },
                     )
                 )
 
@@ -409,6 +454,31 @@ class ContradictionEngine:
                 )
 
             for signal in graph_fraud_report.collusion_signals:
+                if signal.entity_type == "vendor_name":
+                    distinct_cnt = signal.distinct_claimant_count or signal.claim_count
+                    score = 0.72
+                    findings.append(
+                        ContradictionFinding(
+                            contradiction_type=ContradictionType.HIGH_VENDOR_VELOCITY,
+                            severity=_score_to_severity(score),
+                            severity_score=score,
+                            title=f"Relationship Risk Indicator: high vendor velocity ({distinct_cnt} claimants)",
+                            description=(
+                                f"Relationship Risk Indicator (HIGH_VENDOR_VELOCITY): Vendor '{signal.identifier}' "
+                                f"appears across {distinct_cnt} distinct claimants "
+                                f"(claims: {', '.join(signal.related_claim_ids)})."
+                            ),
+                            modalities=["EVIDENCE_GRAPH", "INVOICE_BILL"],
+                            evidence={
+                                "entity_type": signal.entity_type,
+                                "identifier": signal.identifier,
+                                "distinct_claimant_count": str(distinct_cnt),
+                                "related_claim_ids": ", ".join(signal.related_claim_ids),
+                            },
+                        )
+                    )
+                    continue
+
                 score = 0.85 if signal.claim_count >= 3 else 0.72
                 findings.append(
                     ContradictionFinding(
@@ -429,13 +499,24 @@ class ContradictionEngine:
                     )
                 )
 
-        overall_score = max((finding.severity_score for finding in findings), default=0.0)
-        is_flagged = any(finding.severity_score >= 0.65 for finding in findings) or len(findings) >= 2
+        fraud_findings = [
+            finding
+            for finding in findings
+            if finding.contradiction_type
+            not in {
+                ContradictionType.EVIDENCE_QUALITY_WARNING,
+                ContradictionType.PROMPT_INJECTION,
+            }
+        ]
+        overall_score = max((finding.severity_score for finding in fraud_findings), default=0.0)
+        is_flagged = any(finding.severity_score >= 0.65 for finding in fraud_findings) or len(fraud_findings) >= 2
         if not findings:
             summary = "No cross-modal contradictions or graph fraud anomalies detected."
+        elif not fraud_findings:
+            summary = "Evidence-quality warning(s) noted; no cross-modal fraud contradictions detected."
         else:
-            summary = f"Detected {len(findings)} contradiction/fraud signal(s): " + "; ".join(
-                finding.title for finding in findings
+            summary = f"Detected {len(fraud_findings)} contradiction/fraud signal(s): " + "; ".join(
+                finding.title for finding in fraud_findings
             )
 
         return ContradictionReport(

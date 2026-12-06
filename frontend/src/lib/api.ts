@@ -201,3 +201,31 @@ export async function submitAdjusterReview(
   });
   return handleJsonResponse<EvidenceInvestigationReport>(resp);
 }
+
+export async function downloadClaimAuditPacket(claimId: string): Promise<void> {
+  const resp = await fetch(`${API_BASE_URL}/api/v1/claims/${claimId}/audit-packet`, {
+    cache: "no-store",
+    headers: buildAuthHeaders(),
+  });
+  if (!resp.ok) {
+    if (resp.status === 401) {
+      unauthorizedHandler?.();
+    }
+    const detail = await parseErrorDetail(resp);
+    throw new ApiError(resp.status, detail);
+  }
+
+  const blob = await resp.blob();
+  const disposition = resp.headers.get("content-disposition") ?? "";
+  const match = /filename="?([^"]+)"?/i.exec(disposition);
+  const filename = match?.[1] ?? `vericlaim-audit-${claimId.slice(0, 8)}.pdf`;
+
+  const objectUrl = window.URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.URL.revokeObjectURL(objectUrl);
+}

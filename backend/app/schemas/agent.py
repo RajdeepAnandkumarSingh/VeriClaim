@@ -75,6 +75,8 @@ class EvidenceInvestigationReport(BaseModel):
     routed_tier: ModelTier = "LOCAL_SLM"
     cache_hit: bool = False
     injection_detected: bool = False
+    security_risk_flag: bool = False
+    security_flags: list[str] = Field(default_factory=list)
     policy_citations: list[PolicyCitation] = Field(default_factory=list)
     contradictions: list[ContradictionFinding] = Field(default_factory=list)
     payout_breakdown: DeterministicPayoutResponse | None = None
@@ -91,6 +93,7 @@ class ClaimInvestigationState(BaseModel):
     domain: str
     policy_id: str = ""
     policy_start_date: str | None = None
+    claim_created_at: datetime | None = None
     retrieval_query: str = ""
     retry_count: int = Field(default=0, ge=0)
     unified_facts: UnifiedClaimFacts
@@ -103,6 +106,8 @@ class ClaimInvestigationState(BaseModel):
     routed_tier: ModelTier = "LOCAL_SLM"
     cache_hit: bool = False
     injection_detected: bool = False
+    security_risk_flag: bool = False
+    security_flags: list[str] = Field(default_factory=list)
     human_decision: Literal["APPROVED", "REJECTED", "OVERRIDDEN"] | None = None
     human_notes: str | None = None
     human_override_amount: float | None = Field(default=None, ge=0.0)

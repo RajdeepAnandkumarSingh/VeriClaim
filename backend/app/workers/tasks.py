@@ -38,6 +38,7 @@ from app.schemas.claim import ArtifactType, ClaimProcessingResult, ClaimStatus
 from app.schemas.extraction import (
     ContradictionFinding,
     ContradictionReport,
+    ContradictionType,
     DamageAssessment,
     GraphFraudReport,
     InvoiceExtraction,
@@ -463,6 +464,7 @@ async def execute_claim_packet_pipeline(
                 invoice_extraction=invoice_extraction,
                 voice_transcript=voice_transcript,
                 policy_start_date=resolved_policy_start_date,
+                claim_created_at=claim.created_at,
                 graph_fraud_report=graph_fraud_report,
             )
 
@@ -499,6 +501,7 @@ async def execute_claim_packet_pipeline(
                 domain=claim.domain.value,
                 policy_id=resolved_policy_id,
                 policy_start_date=resolved_policy_start_date,
+                claim_created_at=claim.created_at,
                 unified_facts=unified_facts,
                 contradictions=list(contradiction_report.contradictions),
                 policy_hits=policy_hits,
@@ -525,6 +528,23 @@ async def execute_claim_packet_pipeline(
                 ContradictionFinding.model_validate(item) for item in raw_contradictions
             ]
             fraud_score = float(graph_result.get("fraud_score") or 0.0)
+            security_risk_flag = bool(
+                graph_result.get("security_risk_flag")
+                or graph_result.get("injection_detected")
+            )
+            security_flags = [str(flag) for flag in (graph_result.get("security_flags") or [])]
+            if security_risk_flag and not security_flags:
+                security_flags = ["OWASP_LLM01_DETECTED"]
+
+            fraud_findings = [
+                finding
+                for finding in validated_contradictions
+                if finding.contradiction_type
+                not in {
+                    ContradictionType.EVIDENCE_QUALITY_WARNING,
+                    ContradictionType.PROMPT_INJECTION,
+                }
+            ]
 
             raw_payout = graph_result.get("payout_breakdown")
             payout_breakdown = (
@@ -551,14 +571,16 @@ async def execute_claim_packet_pipeline(
                 is_flagged=bool(
                     contradiction_report.is_flagged
                     or fraud_score >= 0.65
-                    or len(validated_contradictions) >= 2
+                    or len(fraud_findings) >= 2
                 ),
+                security_risk_flag=security_risk_flag,
+                security_flags=security_flags,
                 graph_fraud_report=graph_fraud_report,
                 summary=(
                     contradiction_report.summary
                     if len(validated_contradictions) == len(contradiction_report.contradictions)
-                    else f"Detected {len(validated_contradictions)} contradiction/fraud signal(s): "
-                    + "; ".join(c.title for c in validated_contradictions)
+                    else f"Detected {len(fraud_findings)} contradiction/fraud signal(s): "
+                    + "; ".join(c.title for c in fraud_findings)
                 ),
             )
 

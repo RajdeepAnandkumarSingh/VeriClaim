@@ -116,6 +116,8 @@ export interface ContradictionReport {
   contradictions: ContradictionFinding[];
   overall_severity_score: number;
   is_flagged: boolean;
+  security_risk_flag?: boolean;
+  security_flags?: string[];
   graph_fraud_report: GraphFraudReport | null;
   summary: string;
 }
@@ -153,6 +155,8 @@ export interface EvidenceInvestigationReport {
   routed_tier?: "LOCAL_SLM" | "FRONTIER_LLM";
   cache_hit?: boolean;
   injection_detected?: boolean;
+  security_risk_flag?: boolean;
+  security_flags?: string[];
   summary: string;
   generated_at: string;
 }

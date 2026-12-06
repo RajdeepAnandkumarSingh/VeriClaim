@@ -6,6 +6,7 @@ import { useAuth } from "@/context/AuthContext";
 import {
   ApiError,
   RATE_LIMIT_MESSAGE,
+  downloadClaimAuditPacket,
   getAllClaims,
   getClaimStatus,
   submitClaim,
@@ -40,6 +41,7 @@ export function CustomerPortal() {
 
   const [myClaims, setMyClaims] = useState<ReviewQueueItem[]>([]);
   const [loadingMyClaims, setLoadingMyClaims] = useState(true);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
 
   const missingArtifacts: string[] = [];
   if (!damagePhoto) missingArtifacts.push("Damage Photo (DAMAGE_PHOTO)");
@@ -137,6 +139,20 @@ export function CustomerPortal() {
       setLookupId(fetched.claim_id);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Claim not found.");
+    }
+  }
+
+  async function handleDownloadPdf(targetClaimId: string) {
+    setDownloadingPdf(true);
+    setErrorMsg(null);
+    try {
+      await downloadClaimAuditPacket(targetClaimId);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Failed to download audit packet PDF.",
+      );
+    } finally {
+      setDownloadingPdf(false);
     }
   }
 
@@ -417,7 +433,19 @@ export function CustomerPortal() {
                     {claimStatus.status}
                   </span>
                 </div>
-                <span className="mono">{claimStatus.claim_id}</span>
+                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+                  <span className="mono">{claimStatus.claim_id}</span>
+                  {claimStatus.status === "COMPLETED" && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={downloadingPdf}
+                      onClick={() => void handleDownloadPdf(claimStatus.claim_id)}
+                    >
+                      {downloadingPdf ? "Preparing PDF..." : "Download Audit Packet (PDF)"}
+                    </button>
+                  )}
+                </div>
               </div>
 
               {postSubmitMissing.length > 0 && (
@@ -515,7 +543,11 @@ export function CustomerPortal() {
                         </td>
                       </tr>
                       <tr className="payout-total-row">
-                        <th>Eligible Approved Payout</th>
+                        <th>
+                          {claimStatus.status === "COMPLETED"
+                            ? "Final Approved Payout"
+                            : "Estimated Payout (Pending Review)"}
+                        </th>
                         <td style={{ textAlign: "right", fontSize: "0.98rem" }}>
                           ${claimStatus.payout_breakdown.approved_payout.toFixed(2)}
                         </td>

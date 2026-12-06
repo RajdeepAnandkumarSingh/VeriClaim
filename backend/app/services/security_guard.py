@@ -69,7 +69,8 @@ _UNTRUSTED_TAG_RE = re.compile(r"</?untrusted_evidence_data[^>]*>", re.IGNORECAS
 class PromptInjectionGuard:
     """Scans and sanitizes untrusted OCR, voice, and policy text before LLM usage."""
 
-    FRAUD_SCORE_PENALTY: float = 0.50
+    FRAUD_SCORE_PENALTY: float = 0.0
+    SECURITY_FLAG_CODE: str = "OWASP_LLM01_DETECTED"
 
     def sanitize_text(self, text: str) -> str:
         """Strip control/zero-width characters and neutralize embedded XML/HTML tags."""
@@ -133,10 +134,12 @@ class PromptInjectionGuard:
 
         return SanitizedEvidenceResult(
             injection_detected=injection_detected,
+            security_risk_flag=injection_detected,
+            security_flags=[self.SECURITY_FLAG_CODE] if injection_detected else [],
             findings=findings,
             sanitized_text=sanitized,
             wrapped_xml=wrapped,
-            fraud_score_penalty=self.FRAUD_SCORE_PENALTY if injection_detected else 0.0,
+            fraud_score_penalty=0.0,
             force_human_review=injection_detected,
         )
 
@@ -177,8 +180,10 @@ class PromptInjectionGuard:
         injection_detected = len(findings) > 0
         return ClaimSecurityScanResult(
             injection_detected=injection_detected,
+            security_risk_flag=injection_detected,
+            security_flags=[self.SECURITY_FLAG_CODE] if injection_detected else [],
             findings=findings,
-            fraud_score_penalty=self.FRAUD_SCORE_PENALTY if injection_detected else 0.0,
+            fraud_score_penalty=0.0,
             force_human_review=injection_detected,
             sanitized_invoice_text=invoice_res.wrapped_xml,
             sanitized_voice_text=voice_res.wrapped_xml,

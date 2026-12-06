@@ -16,6 +16,7 @@ from app.schemas.claim import ArtifactType, ClaimDomain, ClaimStatus
 from app.schemas.extraction import (
     CollusionSignal,
     ContradictionReport,
+    ContradictionSeverity,
     ContradictionType,
     DamageAssessment,
     DamageSeverity,
@@ -32,6 +33,7 @@ from app.services.evidence_graph import (
     DETECT_CLAIMANT_COLLUSION_CYPHER,
     DETECT_VENDOR_PHONE_COLLUSION_CYPHER,
     DETECT_VENDOR_TAX_COLLUSION_CYPHER,
+    DETECT_VENDOR_VELOCITY_CYPHER,
     FIND_IMAGE_HASH_CANDIDATES_CYPHER,
     INGEST_CLAIM_CYPHER,
     EvidenceGraphService,
@@ -260,6 +262,35 @@ class _InMemoryNeo4jGraph:
                 if related
                 else []
             )
+
+        if cypher == DETECT_VENDOR_VELOCITY_CYPHER:
+            vendor = current.get("vendor") or {}
+            vendor_name = vendor.get("name") if isinstance(vendor, dict) else None
+            if not isinstance(vendor_name, str) or not vendor_name.strip():
+                return []
+            target_norm = vendor_name.strip().lower()
+            matching_claims: list[str] = []
+            distinct_claimants: set[str] = set()
+            for oid, node in self.claims.items():
+                nv = node.get("vendor")
+                if not isinstance(nv, dict):
+                    continue
+                nv_name = nv.get("name")
+                if isinstance(nv_name, str) and nv_name.strip().lower() == target_norm:
+                    matching_claims.append(oid)
+                    cid_val = node.get("claimant_id")
+                    if isinstance(cid_val, str) and cid_val.strip():
+                        distinct_claimants.add(cid_val.strip())
+            if len(distinct_claimants) >= 3:
+                return [
+                    {
+                        "entity_type": "vendor_name",
+                        "identifier": vendor_name.strip(),
+                        "related_claim_ids": matching_claims,
+                        "distinct_claimant_count": len(distinct_claimants),
+                    }
+                ]
+            return []
 
         raise AssertionError(f"Unexpected Cypher query: {cypher}")
 
@@ -535,12 +566,159 @@ def test_contradiction_engine_clean_claim_not_flagged() -> None:
             claimed_damaged_parts=["front bumper"],
             incident_summary="Front bumper scratched on 2026-11-12.",
         ),
-        policy_start_date="2026-11-01",
+        policy_start_date="2026-01-01",
     )
 
     assert report.is_flagged is False
     assert report.contradictions == []
     assert report.overall_severity_score == 0.0
+
+
+def test_early_policy_inception_velocity_rule() -> None:
+    """Verify claims within 30 days of policy inception emit MEDIUM EARLY_POLICY_INCEPTION_CLAIM."""
+    engine = ContradictionEngine()
+    report = engine.evaluate(
+        claim_id=uuid4(),
+        damage_assessment=DamageAssessment(
+            damaged_parts=["front bumper"],
+            severity=DamageSeverity.MINOR,
+            incident_type="collision_impact",
+            confidence=0.90,
+        ),
+        invoice_extraction=InvoiceExtraction(
+            vendor_name="Trusted Body Shop",
+            invoice_date="2026-11-15",
+            line_items=[
+                InvoiceLineItem(
+                    description="Front Bumper Replacement",
+                    quantity=1.0,
+                    unit_price=450.0,
+                    total=450.0,
+                ),
+            ],
+            grand_total=450.0,
+        ),
+        voice_transcript=VoiceTranscript(
+            transcript_text="My front bumper was scratched on 2026-11-12.",
+            claimed_incident_date="2026-11-12",
+            claimed_damaged_parts=["front bumper"],
+            incident_summary="Front bumper scratched on 2026-11-12.",
+        ),
+        policy_start_date="2026-11-01",
+    )
+
+    early = [
+        c
+        for c in report.contradictions
+        if c.contradiction_type == ContradictionType.EARLY_POLICY_INCEPTION_CLAIM
+    ]
+    assert len(early) == 1
+    assert early[0].severity == ContradictionSeverity.MEDIUM
+    assert early[0].evidence["days_since_policy_start"] == "11"
+    assert "11 day(s)" in early[0].description
+
+
+@pytest.mark.asyncio
+async def test_neo4j_vendor_velocity_and_graceful_fallback() -> None:
+    """Verify HIGH_VENDOR_VELOCITY triggers at >= 3 distinct claimants and fails gracefully on Neo4j errors."""
+    driver = _InMemoryNeo4jDriver()
+    service = EvidenceGraphService(driver=driver)  # type: ignore[arg-type]
+
+    for idx in range(3):
+        cid = uuid4()
+        report = await service.ingest_and_analyze(
+            claim_id=str(cid),
+            domain="AUTO",
+            status="EXTRACTED",
+            facts=UnifiedClaimFacts(
+                claim_id=cid,
+                invoice_extraction=InvoiceExtraction(
+                    vendor_name="Metro Fast Collision",
+                    vendor_phone=f"+1-555-700-000{idx}",
+                    vendor_gst_or_tax_id=f"TAXVEL00{idx}",
+                    invoice_date="2026-11-10",
+                ),
+            ),
+            claimant_id=f"claimant-vel-{idx}",
+        )
+
+    vel_signals = [s for s in report.collusion_signals if s.entity_type == "vendor_name"]
+    assert len(vel_signals) == 1
+    assert vel_signals[0].identifier == "Metro Fast Collision"
+    assert vel_signals[0].distinct_claimant_count == 3
+
+    engine_report = ContradictionEngine().evaluate(
+        claim_id=uuid4(),
+        graph_fraud_report=report,
+    )
+    vel_findings = [
+        f
+        for f in engine_report.contradictions
+        if f.contradiction_type == ContradictionType.HIGH_VENDOR_VELOCITY
+    ]
+    assert len(vel_findings) == 1
+    assert "Relationship Risk Indicator" in vel_findings[0].description
+
+    class _FailingDriver:
+        def session(self, **_kwargs: object) -> object:
+            raise OSError("Neo4j AuraDB unreachable")
+
+        async def close(self) -> None:
+            return None
+
+    broken_service = EvidenceGraphService(driver=_FailingDriver())  # type: ignore[arg-type]
+    assert await broken_service.detect_collusion(claim_id="missing-id") == []
+
+
+def test_missing_exif_downgraded_to_evidence_quality_warning() -> None:
+    """Verify stripped EXIF produces a LOW evidence-quality warning with 0.0 fraud weight."""
+    engine = ContradictionEngine()
+    report = engine.evaluate(
+        claim_id=uuid4(),
+        damage_assessment=DamageAssessment(
+            damaged_parts=["front bumper"],
+            severity=DamageSeverity.MINOR,
+            incident_type="collision_impact",
+            visual_anomalies=["EXIF_METADATA_STRIPPED"],
+            confidence=0.90,
+            exif_report=ExifMetadataReport(
+                has_exif=False,
+                has_timestamp=False,
+                is_stripped=True,
+                is_edited_timestamp=False,
+                flags=["EXIF_METADATA_STRIPPED"],
+            ),
+        ),
+        invoice_extraction=InvoiceExtraction(
+            vendor_name="Trusted Body Shop",
+            invoice_date="2026-11-15",
+            line_items=[
+                InvoiceLineItem(
+                    description="Front Bumper Replacement",
+                    quantity=1.0,
+                    unit_price=450.0,
+                    total=450.0,
+                ),
+            ],
+            grand_total=450.0,
+        ),
+        voice_transcript=VoiceTranscript(
+            transcript_text="My front bumper was scratched on 2026-11-12.",
+            claimed_incident_date="2026-11-12",
+            claimed_damaged_parts=["front bumper"],
+            incident_summary="Front bumper scratched on 2026-11-12.",
+        ),
+        policy_start_date="2026-01-01",
+    )
+
+    assert report.is_flagged is False
+    assert report.overall_severity_score == 0.0
+    assert len(report.contradictions) == 1
+    warning = report.contradictions[0]
+    assert warning.contradiction_type == ContradictionType.EVIDENCE_QUALITY_WARNING
+    assert warning.severity == ContradictionSeverity.LOW
+    assert warning.severity_score == 0.0
+    assert "messaging apps or screenshots" in warning.description.lower()
 
 
 @pytest.mark.asyncio

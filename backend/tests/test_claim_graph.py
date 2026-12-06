@@ -154,6 +154,15 @@ def test_crag_routing_and_query_rewrite_helpers() -> None:
     assert "exclusion" in rewritten.lower()
 
     assert should_trigger_hitl(fraud_score=0.20, eligible_payout=1000.0, contradictions=[]) is False
+    assert (
+        should_trigger_hitl(
+            fraud_score=0.0,
+            eligible_payout=500.0,
+            contradictions=[],
+            security_risk_flag=True,
+        )
+        is True
+    )
     assert should_trigger_hitl(fraud_score=0.65, eligible_payout=500.0, contradictions=[]) is True
     assert should_trigger_hitl(fraud_score=0.10, eligible_payout=25000.0, contradictions=[]) is True
     assert (
@@ -299,7 +308,7 @@ async def test_claim_graph_auto_approval_low_risk_flow() -> None:
         claim_id=str(claim_uuid),
         domain=ClaimDomain.AUTO.value,
         policy_id="POL-AUTO-001",
-        policy_start_date="2026-11-01",
+        policy_start_date="2026-01-01",
         unified_facts=facts,
         photo_phash="a1b2c3d4e5f60708",
     )
@@ -389,7 +398,7 @@ async def test_claim_graph_crag_query_rewrite_retry_loop() -> None:
         claim_id=str(claim_uuid),
         domain=ClaimDomain.AUTO.value,
         policy_id="POL-AUTO-CRAG",
-        policy_start_date="2026-11-01",
+        policy_start_date="2026-01-01",
         unified_facts=facts,
     )
 

@@ -157,8 +157,11 @@ class ContradictionType(str, Enum):
     VISUAL_INVOICE_MISMATCH = "VISUAL_INVOICE_MISMATCH"
     AUDIO_DOCUMENT_MISMATCH = "AUDIO_DOCUMENT_MISMATCH"
     TIMELINE_EXIF_ANOMALY = "TIMELINE_EXIF_ANOMALY"
+    EVIDENCE_QUALITY_WARNING = "EVIDENCE_QUALITY_WARNING"
+    EARLY_POLICY_INCEPTION_CLAIM = "EARLY_POLICY_INCEPTION_CLAIM"
     DUPLICATE_PHOTO_HASH = "DUPLICATE_PHOTO_HASH"
     VENDOR_CLAIMANT_COLLUSION = "VENDOR_CLAIMANT_COLLUSION"
+    HIGH_VENDOR_VELOCITY = "HIGH_VENDOR_VELOCITY"
     PROMPT_INJECTION = "PROMPT_INJECTION"
 
 
@@ -184,14 +187,15 @@ class DuplicatePhotoMatch(BaseModel):
 
 
 class CollusionSignal(BaseModel):
-    """Cross-claim vendor or claimant collusion match discovered in Neo4j."""
+    """Cross-claim vendor or claimant relationship risk signal discovered in Neo4j."""
 
     model_config = ConfigDict(frozen=True)
 
-    entity_type: Literal["vendor_phone", "vendor_tax_id", "claimant"]
+    entity_type: Literal["vendor_phone", "vendor_tax_id", "vendor_name", "claimant"]
     identifier: str
     related_claim_ids: list[str] = Field(default_factory=list)
     claim_count: int = Field(ge=1)
+    distinct_claimant_count: int | None = Field(default=None, ge=0)
 
 
 class GraphFraudReport(BaseModel):
@@ -229,5 +233,7 @@ class ContradictionReport(BaseModel):
     contradictions: list[ContradictionFinding] = Field(default_factory=list)
     overall_severity_score: float = Field(default=0.0, ge=0.0, le=1.0)
     is_flagged: bool = False
+    security_risk_flag: bool = False
+    security_flags: list[str] = Field(default_factory=list)
     graph_fraud_report: GraphFraudReport | None = None
     summary: str = ""

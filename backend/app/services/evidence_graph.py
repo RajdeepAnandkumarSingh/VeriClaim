@@ -1,5 +1,6 @@
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import datetime, timezone
+import logging
 from typing import Literal, Protocol
 
 from neo4j import AsyncDriver, AsyncGraphDatabase
@@ -11,6 +12,8 @@ from app.schemas.extraction import (
     GraphFraudReport,
     UnifiedClaimFacts,
 )
+
+logger = logging.getLogger(__name__)
 
 INGEST_CLAIM_CYPHER = """
 MERGE (c:Claim {claim_id: $claim_id})
@@ -113,6 +116,25 @@ WHERE other.claim_id <> $claim_id AND cl2.claimant_id = cl.claimant_id
 RETURN 'claimant' AS entity_type,
        cl.claimant_id AS identifier,
        collect(DISTINCT other.claim_id) AS related_claim_ids
+"""
+
+DETECT_VENDOR_VELOCITY_CYPHER = """
+MATCH (c:Claim {claim_id: $claim_id})-[:BILLED_BY]->(v:Vendor)
+WHERE v.name IS NOT NULL AND trim(v.name) <> ''
+MATCH (other:Claim)-[:BILLED_BY]->(v2:Vendor)
+WHERE toLower(trim(v2.name)) = toLower(trim(v.name))
+OPTIONAL MATCH (other)-[:SUBMITTED_BY]->(cl:Claimant)
+WITH v.name AS identifier,
+     collect(DISTINCT other.claim_id) AS all_claim_ids,
+     collect(DISTINCT cl.claimant_id) AS raw_claimant_ids
+WITH identifier,
+     all_claim_ids,
+     [cid IN raw_claimant_ids WHERE cid IS NOT NULL AND trim(cid) <> ''] AS distinct_claimants
+WHERE size(distinct_claimants) >= 3
+RETURN 'vendor_name' AS entity_type,
+       identifier AS identifier,
+       all_claim_ids AS related_claim_ids,
+       size(distinct_claimants) AS distinct_claimant_count
 """
 
 
@@ -434,19 +456,34 @@ class EvidenceGraphService:
         return matches
 
     async def detect_collusion(self, *, claim_id: str) -> list[CollusionSignal]:
-        """Run Cypher collusion queries for shared vendor phone/tax ID or claimant details."""
-        queries: tuple[tuple[Literal["vendor_phone", "vendor_tax_id", "claimant"], str], ...] = (
+        """Run Cypher relationship queries for shared vendor phone/tax ID, claimant, and vendor velocity."""
+        queries: tuple[
+            tuple[Literal["vendor_phone", "vendor_tax_id", "vendor_name", "claimant"], str],
+            ...,
+        ] = (
             ("vendor_phone", DETECT_VENDOR_PHONE_COLLUSION_CYPHER),
             ("vendor_tax_id", DETECT_VENDOR_TAX_COLLUSION_CYPHER),
             ("claimant", DETECT_CLAIMANT_COLLUSION_CYPHER),
+            ("vendor_name", DETECT_VENDOR_VELOCITY_CYPHER),
         )
 
         async def _read_tx(tx: CypherTransactionProtocol) -> list[CollusionSignal]:
             signals: list[CollusionSignal] = []
             for entity_type, cypher_query in queries:
-                result = await tx.run(cypher_query, {"claim_id": claim_id})
-                data_fn = getattr(result, "data", None)
-                rows = await data_fn() if callable(data_fn) else []
+                try:
+                    result = await tx.run(cypher_query, {"claim_id": claim_id})
+                    data_fn = getattr(result, "data", None)
+                    rows = await data_fn() if callable(data_fn) else []
+                except Exception as exc:
+                    if entity_type == "vendor_name":
+                        logger.warning(
+                            "Neo4j vendor velocity check failed for claim %s; skipping: %s",
+                            claim_id,
+                            exc,
+                        )
+                        continue
+                    raise
+
                 for row in rows:
                     identifier = str(row.get("identifier", "")).strip()
                     raw_related = row.get("related_claim_ids") or []
@@ -457,7 +494,22 @@ class EvidenceGraphService:
                             if str(cid).strip() and str(cid).strip() != claim_id
                         }
                     )
-                    if identifier and related_ids:
+                    raw_distinct = row.get("distinct_claimant_count")
+                    distinct_claimants = (
+                        int(raw_distinct) if isinstance(raw_distinct, (int, float)) else None
+                    )
+                    if entity_type == "vendor_name":
+                        if identifier and (distinct_claimants or 0) >= 3:
+                            signals.append(
+                                CollusionSignal(
+                                    entity_type=entity_type,
+                                    identifier=identifier,
+                                    related_claim_ids=related_ids,
+                                    claim_count=len(related_ids) + 1,
+                                    distinct_claimant_count=distinct_claimants,
+                                )
+                            )
+                    elif identifier and related_ids:
                         signals.append(
                             CollusionSignal(
                                 entity_type=entity_type,
@@ -468,9 +520,17 @@ class EvidenceGraphService:
                         )
             return signals
 
-        async with self._driver.session() as session:
-            result = await session.execute_read(_read_tx)
-        return list(result)  # type: ignore[arg-type]
+        try:
+            async with self._driver.session() as session:
+                result = await session.execute_read(_read_tx)
+            return list(result)  # type: ignore[arg-type]
+        except Exception as exc:
+            logger.warning(
+                "Neo4j relationship risk query failed for claim %s; failing gracefully: %s",
+                claim_id,
+                exc,
+            )
+            return []
 
     async def ingest_and_analyze(
         self,

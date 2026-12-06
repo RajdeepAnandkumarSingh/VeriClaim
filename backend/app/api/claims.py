@@ -14,6 +14,7 @@ from fastapi import (
     Form,
     Header,
     HTTPException,
+    Response,
     UploadFile,
     status,
 )
@@ -62,6 +63,7 @@ from app.schemas.mcp_tools import (
     DeterministicPayoutResponse,
     ProvisionalSettlementResponse,
 )
+from app.services.audit_pdf import build_claim_audit_packet_pdf
 from app.services.storage import StorageService, get_storage_service
 from app.workers.tasks import process_claim_packet
 
@@ -507,6 +509,17 @@ def _apply_direct_adjuster_review(
         )
     )
 
+    security_risk_flag = bool(
+        (contradiction_report.security_risk_flag if contradiction_report else False)
+        or existing_report.get("security_risk_flag", False)
+        or existing_report.get("injection_detected", False)
+    )
+    security_flags = list(
+        contradiction_report.security_flags
+        if contradiction_report and contradiction_report.security_flags
+        else (existing_report.get("security_flags") or [])
+    )
+
     return EvidenceInvestigationReport(
         claim_id=claim.id,
         domain=claim.domain,
@@ -516,6 +529,9 @@ def _apply_direct_adjuster_review(
         retrieval_confidence=retrieval_confidence,
         requires_human_review=True,
         human_decision=payload.decision,
+        injection_detected=security_risk_flag,
+        security_risk_flag=security_risk_flag,
+        security_flags=security_flags,
         policy_citations=policy_citations,
         contradictions=(
             list(contradiction_report.contradictions) if contradiction_report else []
@@ -598,6 +614,61 @@ async def submit_adjuster_review(
     await session.commit()
 
     return report
+
+
+@router.get(
+    "/{claim_id}/audit-packet",
+    responses={200: {"content": {"application/pdf": {}}}},
+)
+async def download_audit_packet(
+    claim_id: UUID,
+    current_user: UserPublic = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> Response:
+    """Generate and stream a cryptographically hashed Settlement Audit Packet PDF."""
+    claim = await session.scalar(
+        select(Claim)
+        .options(selectinload(Claim.artifacts))
+        .where(Claim.id == claim_id)
+    )
+    if claim is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Claim {claim_id} not found.",
+        )
+    if (
+        current_user.role == UserRole.CLAIMANT
+        and claim.claimant_id != _resolve_claimant_id(current_user)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to access this claim audit packet.",
+        )
+
+    audit_records: list[SettlementAuditRecord] = []
+    try:
+        rows = await session.scalars(
+            select(SettlementAuditRecord)
+            .where(SettlementAuditRecord.claim_id == claim_id)
+            .order_by(SettlementAuditRecord.created_at.asc())
+        )
+        audit_records = [r for r in rows if isinstance(r, SettlementAuditRecord)]
+    except Exception:
+        audit_records = []
+
+    packet = await asyncio.to_thread(
+        build_claim_audit_packet_pdf,
+        claim,
+        audit_records=audit_records,
+    )
+    return Response(
+        content=packet.pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{packet.filename}"',
+            "X-Audit-Payload-SHA256": packet.sha256_hash,
+        },
+    )
 
 
 @router.get(

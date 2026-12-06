@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { useAuth } from "@/context/AuthContext";
 import {
+  downloadClaimAuditPacket,
   getAllClaims,
   getReviewQueue,
   submitAdjusterReview,
@@ -19,11 +20,16 @@ function deriveDisplayBadge(item: ReviewQueueItem): {
   label: string;
   className: string;
 } {
-  const hasInjection = item.contradictions.some(
-    (c) => c.contradiction_type === "PROMPT_INJECTION",
+  const hasSecurityFlag = Boolean(
+    item.contradiction_report?.security_risk_flag ||
+      (item.contradiction_report?.security_flags?.length ?? 0) > 0 ||
+      item.contradictions.some((c) => c.contradiction_type === "PROMPT_INJECTION"),
   );
-  if (hasInjection || item.fraud_score >= 0.65 || item.contradiction_report?.is_flagged) {
+  if (item.fraud_score >= 0.65 || item.contradiction_report?.is_flagged) {
     return { label: "FLAGGED_FRAUD", className: "badge-fraud" };
+  }
+  if (hasSecurityFlag) {
+    return { label: "SECURITY_REVIEW", className: "badge-security" };
   }
   if (item.status === "AWAITING_HUMAN_REVIEW") {
     return { label: "AWAITING_HUMAN_REVIEW", className: "badge-review" };
@@ -46,6 +52,7 @@ export function AdjusterWorkbench() {
   const [overrideAmount, setOverrideAmount] = useState("");
   const [reviewerNotes, setReviewerNotes] = useState("");
   const [submittingDecision, setSubmittingDecision] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [decisionResult, setDecisionResult] =
     useState<EvidenceInvestigationReport | null>(null);
 
@@ -128,8 +135,35 @@ export function AdjusterWorkbench() {
     }
   }
 
+  async function handleDownloadPdf(targetClaimId: string) {
+    setDownloadingPdf(true);
+    setErrorMsg(null);
+    try {
+      await downloadClaimAuditPacket(targetClaimId);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Failed to download audit packet PDF.",
+      );
+    } finally {
+      setDownloadingPdf(false);
+    }
+  }
+
+  const securityFindings = (selectedClaim?.contradictions ?? []).filter(
+    (c) => c.contradiction_type === "PROMPT_INJECTION",
+  );
+  const evidenceQualityWarnings = (selectedClaim?.contradictions ?? []).filter(
+    (c) => c.contradiction_type === "EVIDENCE_QUALITY_WARNING",
+  );
+  const fraudContradictions = (selectedClaim?.contradictions ?? []).filter(
+    (c) =>
+      c.contradiction_type !== "PROMPT_INJECTION" &&
+      c.contradiction_type !== "EVIDENCE_QUALITY_WARNING",
+  );
   const injectionFound = Boolean(
-    selectedClaim?.contradictions.some((c) => c.contradiction_type === "PROMPT_INJECTION"),
+    selectedClaim?.contradiction_report?.security_risk_flag ||
+      (selectedClaim?.contradiction_report?.security_flags?.length ?? 0) > 0 ||
+      securityFindings.length > 0,
   );
   const dupMatches =
     selectedClaim?.contradiction_report?.graph_fraud_report?.duplicate_photo_matches ?? [];
@@ -248,7 +282,8 @@ export function AdjusterWorkbench() {
                   >
                     <span>Risk: {(item.fraud_score * 100).toFixed(0)}%</span>
                     <span>
-                      Payout: ${(item.payout_breakdown?.approved_payout ?? 0).toFixed(2)}
+                      {item.status === "COMPLETED" ? "Final" : "Est."}: $
+                      {(item.payout_breakdown?.approved_payout ?? 0).toFixed(2)}
                     </span>
                   </div>
                 </button>
@@ -274,9 +309,19 @@ export function AdjusterWorkbench() {
                 <h3 className="card-title" style={{ margin: 0 }}>
                   Evidence Investigation Inspector
                 </h3>
-                <span className={`badge ${deriveDisplayBadge(selectedClaim).className}`}>
-                  {selectedClaim.status}
-                </span>
+                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+                  <span className={`badge ${deriveDisplayBadge(selectedClaim).className}`}>
+                    {selectedClaim.status}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={downloadingPdf}
+                    onClick={() => void handleDownloadPdf(selectedClaim.claim_id)}
+                  >
+                    {downloadingPdf ? "Preparing PDF..." : "Download Audit Packet (PDF)"}
+                  </button>
+                </div>
               </div>
               <p className="mono" style={{ margin: "0 0 1rem 0", color: "var(--ink-muted)" }}>
                 Claim ID: {selectedClaim.claim_id}
@@ -302,7 +347,7 @@ export function AdjusterWorkbench() {
                         <div>
                           EXIF:{" "}
                           {selectedClaim.unified_facts.damage_assessment.exif_report
-                            ?.datetime_original ?? "Stripped / Missing"}
+                            ?.datetime_original ?? "Evidence Quality Warning: Missing EXIF"}
                         </div>
                       </>
                     ) : (
@@ -408,7 +453,9 @@ export function AdjusterWorkbench() {
                   Risk Signals &amp; Adjuster Decision
                 </h3>
                 {injectionFound && (
-                  <span className="badge badge-fraud">OWASP LLM01: PROMPT INJECTION</span>
+                  <span className="badge badge-security">
+                    Security Review Flag (OWASP LLM01)
+                  </span>
                 )}
               </div>
 
@@ -427,21 +474,78 @@ export function AdjusterWorkbench() {
                   </div>
                 </div>
                 <div className="metric-tile emerald">
-                  <div className="metric-label">Provisional Payout</div>
+                  <div className="metric-label">
+                    {selectedClaim.status === "COMPLETED"
+                      ? "Final Approved Payout"
+                      : "Estimated Payout (Pending Review)"}
+                  </div>
                   <div className="metric-value">
                     ${(selectedClaim.payout_breakdown?.approved_payout ?? 0).toFixed(2)}
                   </div>
                 </div>
               </div>
 
+              {injectionFound && (
+                <div className="alert alert-security">
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: "0.5rem",
+                      marginBottom: "0.3rem",
+                    }}
+                  >
+                    <strong>Security Review Flag (OWASP LLM01)</strong>
+                    <span className="badge badge-security">ISOLATED FROM FRAUD SCORE</span>
+                  </div>
+                  {securityFindings.length > 0 ? (
+                    securityFindings.map((sf, idx) => (
+                      <div key={`sec-${idx}`} style={{ marginTop: "0.2rem" }}>
+                        {sf.description}
+                      </div>
+                    ))
+                  ) : (
+                    <div>
+                      Prompt-injection indicators detected in untrusted evidence; routed for mandatory human review independently of fraud score.
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {evidenceQualityWarnings.length > 0 && (
+                <div style={{ marginBottom: "0.95rem" }}>
+                  <h4 style={{ fontSize: "0.88rem", margin: "0 0 0.45rem 0" }}>
+                    Evidence Quality Warning{" "}
+                    <span className="tabular-nums">({evidenceQualityWarnings.length})</span>
+                  </h4>
+                  {evidenceQualityWarnings.map((warn, idx) => (
+                    <div key={`eq-${idx}`} className="alert alert-neutral">
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: "0.5rem",
+                        }}
+                      >
+                        <strong>Evidence Quality Warning</strong>
+                        <span className="badge badge-quality">{warn.severity}</span>
+                      </div>
+                      <div style={{ marginTop: "0.25rem" }}>{warn.description}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
               <h4 style={{ fontSize: "0.88rem", margin: "0 0 0.45rem 0" }}>
                 Cross-Modal Contradictions{" "}
-                <span className="tabular-nums">({selectedClaim.contradictions.length})</span>
+                <span className="tabular-nums">({fraudContradictions.length})</span>
               </h4>
-              {selectedClaim.contradictions.length === 0 ? (
+              {fraudContradictions.length === 0 ? (
                 <div className="alert alert-success">No cross-modal contradictions detected.</div>
               ) : (
-                selectedClaim.contradictions.map((c, idx) => (
+                fraudContradictions.map((c, idx) => (
                   <div
                     key={`${c.contradiction_type}-${idx}`}
                     className={`alert ${
