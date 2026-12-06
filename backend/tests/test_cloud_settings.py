@@ -1,6 +1,7 @@
+from unittest.mock import patch
+
 from app.core.config import Settings
 from app.core.database import build_async_engine
-from unittest.mock import patch
 
 
 def test_cloud_connection_settings_take_priority() -> None:

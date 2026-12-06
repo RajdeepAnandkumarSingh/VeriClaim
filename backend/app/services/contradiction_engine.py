@@ -1,5 +1,5 @@
-from datetime import date, datetime
 import re
+from datetime import date, datetime
 from uuid import UUID
 
 from app.schemas.extraction import (
@@ -122,9 +122,7 @@ def _parts_compatible(billed_parts: set[str], reference_parts: set[str]) -> bool
     # Allow generic "bumper" to match front/rear bumper when directional qualifier is absent.
     if "bumper" in billed_parts and any("bumper" in ref for ref in reference_parts):
         return True
-    if "bumper" in reference_parts and any("bumper" in billed for billed in billed_parts):
-        return True
-    return False
+    return "bumper" in reference_parts and any("bumper" in billed for billed in billed_parts)
 
 
 def _score_to_severity(score: float) -> ContradictionSeverity:
@@ -282,8 +280,13 @@ class ContradictionEngine:
                         )
                     )
 
-        if voice_transcript is not None and damage_assessment is not None:
-            if claimed_parts and visual_parts and not _parts_compatible(claimed_parts, visual_parts):
+        if (
+            voice_transcript is not None
+            and damage_assessment is not None
+            and claimed_parts
+            and visual_parts
+            and not _parts_compatible(claimed_parts, visual_parts)
+        ):
                 score = 0.80
                 findings.append(
                     ContradictionFinding(

@@ -3,14 +3,9 @@ import hashlib
 from io import BytesIO
 from uuid import uuid4
 
+import app.api.claims as claims_api
 import imagehash
 import pytest
-from fastapi import BackgroundTasks
-from httpx import ASGITransport, AsyncClient
-from PIL import Image
-from sqlalchemy import delete
-
-import app.api.claims as claims_api
 from app.core.config import Settings, get_settings
 from app.core.database import get_session_factory, init_db
 from app.main import app, lifespan
@@ -24,6 +19,10 @@ from app.schemas.claim import (
 )
 from app.services.storage import StorageService, get_storage_service
 from app.workers.tasks import process_claim_packet
+from fastapi import BackgroundTasks
+from httpx import ASGITransport, AsyncClient
+from PIL import Image
+from sqlalchemy import delete
 
 
 def _make_png_bytes(color: str = "navy", size: tuple[int, int] = (32, 32)) -> bytes:

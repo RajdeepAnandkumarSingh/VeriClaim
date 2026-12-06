@@ -1,10 +1,7 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
-from langgraph.checkpoint.memory import MemorySaver
-from langgraph.types import Command
-
 from app.agents.claim_graph import (
     ClaimGraphDependencies,
     create_claim_graph,
@@ -35,6 +32,8 @@ from app.schemas.mcp_tools import (
     ProvisionalSettlementResponse,
     VendorHistoryResponse,
 )
+from langgraph.checkpoint.memory import MemorySaver
+from langgraph.types import Command
 
 
 def _make_clean_facts(claim_id_uuid, *, claimed_total: float = 1200.0) -> UnifiedClaimFacts:
@@ -257,7 +256,7 @@ def _build_mock_dependencies(
             status=status,
             audit_notes=audit_notes,
             record_hash="f" * 64,
-            recorded_at=datetime.now(timezone.utc),
+            recorded_at=datetime.now(UTC),
             immutable=True,
         ).model_dump(mode="json")
         recorded_settlements.append(resp)

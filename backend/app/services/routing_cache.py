@@ -1,14 +1,16 @@
 """Redis Semantic Policy Cache and Dynamic Complexity-Based Model Router."""
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping, Sequence
 import hashlib
+import logging
 import math
 import time
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Protocol
 
 import httpx
 import redis.asyncio as aioredis
+from pydantic import ValidationError
 from redis.exceptions import RedisError
 
 from app.core.config import Settings, get_settings
@@ -20,6 +22,7 @@ from app.schemas.routing import (
     SemanticCacheLookupResult,
 )
 
+logger = logging.getLogger(__name__)
 _CACHE_KEY_PREFIX = "vericlaim:semantic_cache:"
 
 _CATEGORY_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -226,7 +229,8 @@ class SemanticPolicyCache:
             decoded = raw_val.decode("utf-8") if isinstance(raw_val, bytes) else raw_val
             try:
                 entry = SemanticCacheEntry.model_validate_json(decoded)
-            except Exception:
+            except (ValidationError, ValueError, TypeError, UnicodeDecodeError) as exc:
+                logger.debug("Skipping corrupt semantic cache entry: %s", exc)
                 continue
             if entry.policy_id != normalized_policy:
                 continue
@@ -383,8 +387,8 @@ class ModelRouter:
                     resp = await client.post(f"{base_url}/v1/chat/completions", json=payload)
             if resp.status_code == 200:
                 return categorize_line_items_heuristic(line_items)
-        except Exception:
-            pass
+        except (httpx.HTTPError, OSError, ValueError) as exc:
+            logger.debug("Local SLM endpoint unavailable; using heuristic categorization: %s", exc)
         return categorize_line_items_heuristic(line_items)
 
     async def route_and_categorize(

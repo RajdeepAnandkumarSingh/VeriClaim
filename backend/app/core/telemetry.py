@@ -1,5 +1,6 @@
 """Prometheus metrics instrumentation and optional Langfuse trace decorators."""
 
+import logging
 from collections.abc import Callable
 from typing import TypeVar
 
@@ -9,6 +10,7 @@ from prometheus_fastapi_instrumentator import Instrumentator
 
 from app.core.config import get_settings
 
+logger = logging.getLogger(__name__)
 F = TypeVar("F", bound=Callable[..., object])
 
 vericlaim_claims_processed_total = Counter(
@@ -85,8 +87,8 @@ def observe(
             if func is not None:
                 return langfuse_observe(func)  # type: ignore[return-value]
             return langfuse_observe(name=name, as_type=as_type)  # type: ignore[return-value]
-        except Exception:
-            pass
+        except (ImportError, AttributeError, RuntimeError, ValueError) as exc:
+            logger.debug("Langfuse @observe unavailable; using no-op decorator: %s", exc)
 
     def _noop_decorator(target: F) -> F:
         return target

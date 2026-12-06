@@ -2,10 +2,8 @@ from io import BytesIO
 from types import SimpleNamespace
 from uuid import uuid4
 
-import pytest
 import pymupdf
-from PIL import ExifTags, Image
-
+import pytest
 from app.core.config import Settings
 from app.schemas.extraction import (
     DamageSeverity,
@@ -18,6 +16,7 @@ from app.services.extractors import (
     VisionExtractor,
     extract_exif_report,
 )
+from PIL import ExifTags, Image
 
 
 def _make_jpeg_bytes(

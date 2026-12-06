@@ -1,7 +1,7 @@
+import re
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
-from datetime import date, datetime, timezone
-import re
+from datetime import UTC, date, datetime
 from uuid import UUID
 
 from mcp.server.mcpserver import MCPServer
@@ -224,7 +224,7 @@ def verify_exif_timeline_impl(
     reference_today: date | None = None,
 ) -> ExifTimelineResponse:
     """Validate chronological consistency across EXIF capture time, incident date, and policy start."""
-    today = reference_today or datetime.now(timezone.utc).date()
+    today = reference_today or datetime.now(UTC).date()
     incident_dt = _parse_date_flexible(request.incident_date)
     policy_start_dt = _parse_date_flexible(request.policy_start)
 

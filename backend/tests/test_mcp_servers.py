@@ -1,23 +1,27 @@
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from typing import Self
 from uuid import UUID, uuid4
 
 import pytest
-
 from app.mcp_servers.claims_forensics_server import (
     LOOKUP_VENDOR_HISTORY_CYPHER,
     check_duplicate_image_hash,
     configure_forensics_dependencies,
     lookup_vendor_history,
-    mcp as forensics_mcp,
     verify_exif_timeline,
+)
+from app.mcp_servers.claims_forensics_server import (
+    mcp as forensics_mcp,
 )
 from app.mcp_servers.payout_ledger_server import (
     calculate_deterministic_payout,
     configure_payout_dependencies,
-    mcp as payout_mcp,
     record_provisional_settlement,
+)
+from app.mcp_servers.payout_ledger_server import (
+    mcp as payout_mcp,
 )
 from app.models.claim import Claim, SettlementAuditRecord
 from app.schemas.claim import ClaimDomain, ClaimStatus
@@ -67,7 +71,7 @@ class _FakeNeo4jSession:
     def __init__(self, tx: _FakeNeo4jTx) -> None:
         self._tx = tx
 
-    async def __aenter__(self) -> "_FakeNeo4jSession":
+    async def __aenter__(self) -> Self:
         return self
 
     async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
@@ -266,7 +270,7 @@ async def test_check_duplicate_image_hash_and_lookup_vendor_history_tools() -> N
             status="REJECTED",
             audit_notes="Duplicate invoice",
             record_hash="a" * 64,
-            created_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
         )
     ]
 

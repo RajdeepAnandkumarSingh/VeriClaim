@@ -94,7 +94,7 @@ def encode_texts_api_or_hash_sync(
                 len(vectors),
                 len(texts),
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "Gemini API embedding failed (%s); falling back to deterministic hash embeddings.",
                 exc,

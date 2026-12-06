@@ -2,7 +2,8 @@ import hashlib
 import hmac
 import secrets
 from collections.abc import Callable, Coroutine
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+from typing import Annotated
 from uuid import UUID
 
 import jwt
@@ -84,7 +85,7 @@ def create_access_token(
 ) -> str:
     """Create a signed HS256 JWT for the given user."""
     resolved = settings or get_settings()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     expires_at = now + timedelta(minutes=resolved.jwt_expire_minutes)
     role_value = user.role.value if isinstance(user.role, UserRole) else str(user.role)
     payload: dict[str, object] = {
@@ -122,8 +123,8 @@ def decode_access_token(
 
 
 async def get_current_user(
-    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
-    settings: Settings = Depends(get_settings),
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer_scheme)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> UserPublic:
     """FastAPI dependency extracting and validating the authenticated Bearer JWT user."""
     if (
@@ -163,7 +164,7 @@ def require_role(
     allowed_roles = frozenset(UserRole(role) for role in roles)
 
     async def _role_guard(
-        current_user: UserPublic = Depends(get_current_user),
+        current_user: Annotated[UserPublic, Depends(get_current_user)],
     ) -> UserPublic:
         if current_user.role not in allowed_roles:
             raise HTTPException(

@@ -1,16 +1,20 @@
 """Cryptographically hashed Settlement Audit Packet PDF generator using PyMuPDF."""
 
-from collections.abc import Mapping, Sequence
-from datetime import datetime, timezone
 import hashlib
 import json
 import textwrap
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 
 import pymupdf
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from app.models.claim import Claim, SettlementAuditRecord
-from app.schemas.agent import AuditTrailEntry, EvidenceInvestigationReport, PolicyCitation
+from app.schemas.agent import (
+    AuditTrailEntry,
+    EvidenceInvestigationReport,
+    PolicyCitation,
+)
 from app.schemas.claim import ClaimStatus
 from app.schemas.extraction import (
     ContradictionFinding,
@@ -73,7 +77,7 @@ def _parse_payout(raw: Mapping[str, object] | None) -> DeterministicPayoutRespon
             normalized[field_name] = 0.0
     try:
         return DeterministicPayoutResponse.model_validate(normalized)
-    except Exception:
+    except (ValidationError, ValueError, TypeError):
         return None
 
 
@@ -201,7 +205,7 @@ def build_claim_audit_packet_pdf(
     audit_records: Sequence[SettlementAuditRecord] = (),
 ) -> GeneratedAuditPacket:
     """Render a tamper-evident Settlement Audit Packet PDF for the given Claim."""
-    generated_at = datetime.now(timezone.utc)
+    generated_at = datetime.now(UTC)
 
     facts = (
         UnifiedClaimFacts.model_validate(claim.unified_facts)

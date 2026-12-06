@@ -1,15 +1,11 @@
-from collections.abc import AsyncIterator
-from datetime import datetime, timedelta, timezone
 import logging
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
+import app.api.claims as claims_api
 import jwt
 import pytest
-from fastapi import HTTPException
-from httpx import ASGITransport, AsyncClient
-from sqlalchemy.sql import Select
-
-import app.api.claims as claims_api
 from app.core.auth import (
     create_access_token,
     decode_access_token,
@@ -26,13 +22,15 @@ from app.models.user import User
 from app.schemas.claim import (
     ArtifactType,
     ClaimDomain,
-    ClaimStatus,
     ClaimStatusResponse,
     ReviewQueueResponse,
     StoredArtifactResult,
 )
 from app.schemas.enums import UserRole
 from app.services.storage import get_storage_service
+from fastapi import HTTPException
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.sql import Select
 
 
 class _InMemoryRedisGuardrails:
@@ -128,7 +126,7 @@ class _InMemoryAuthAndClaimSession:
         self._pending.append(obj)
 
     async def flush(self) -> None:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         for obj in list(self._pending):
             if isinstance(obj, User):
                 if obj.id is None:
@@ -271,8 +269,8 @@ def test_password_hashing_and_jwt_roundtrip() -> None:
             "sub": str(user.id),
             "email": user.email,
             "role": "CLAIMANT",
-            "iat": int((datetime.now(timezone.utc) - timedelta(hours=2)).timestamp()),
-            "exp": int((datetime.now(timezone.utc) - timedelta(hours=1)).timestamp()),
+            "iat": int((datetime.now(UTC) - timedelta(hours=2)).timestamp()),
+            "exp": int((datetime.now(UTC) - timedelta(hours=1)).timestamp()),
         },
         settings.jwt_secret_key,
         algorithm="HS256",

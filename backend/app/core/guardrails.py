@@ -1,6 +1,6 @@
 import logging
 from collections.abc import AsyncIterator, Awaitable
-from typing import Protocol
+from typing import Annotated, Protocol
 from uuid import UUID
 
 import redis.asyncio as aioredis
@@ -51,7 +51,7 @@ class AsyncRedisGuardrailsProtocol(Protocol):
 
 
 async def get_redis_client(
-    settings: Settings = Depends(get_settings),
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> AsyncIterator[AsyncRedisGuardrailsProtocol]:
     """FastAPI dependency yielding an async Redis client (supports rediss:// TLS)."""
     client: AsyncRedisGuardrailsProtocol = aioredis.from_url(  # type: ignore[assignment]
@@ -65,7 +65,7 @@ async def get_redis_client(
     finally:
         try:
             await client.aclose()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.warning("Failed closing Redis client cleanly: %s", exc)
 
 
@@ -101,7 +101,7 @@ async def enforce_claim_rate_limit(
             )
     except HTTPException:
         raise
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning(
             "Redis rate limiter unavailable for user %s; failing open: %s",
             user_id,
@@ -123,7 +123,7 @@ async def get_idempotent_claim_response(
             return None
         decoded = raw_value.decode("utf-8") if isinstance(raw_value, bytes) else raw_value
         return ClaimStatusResponse.model_validate_json(decoded)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning(
             "Redis idempotency lookup unavailable for key %s; proceeding normally: %s",
             redis_key,
@@ -148,7 +148,7 @@ async def store_idempotent_claim_response(
             response.model_dump_json(),
             ex=ttl_seconds,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning(
             "Redis idempotency store failed for key %s; continuing without cache: %s",
             redis_key,

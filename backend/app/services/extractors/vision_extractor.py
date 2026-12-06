@@ -96,7 +96,7 @@ def extract_exif_report(image_bytes: bytes) -> ExifMetadataReport:
 
         try:
             sub_ifd = exif.get_ifd(_EXIF_SUB_IFD_TAG)
-        except Exception:
+        except (KeyError, AttributeError, TypeError, ValueError, OSError):
             sub_ifd = {}
         for tag_id, raw_val in sub_ifd.items():
             tag_name = str(ExifTags.TAGS.get(tag_id, tag_id))
@@ -143,10 +143,13 @@ def extract_exif_report(image_bytes: bytes) -> ExifMetadataReport:
         if delta_seconds > 60.0:
             is_edited_timestamp = True
             flags.append("TIMESTAMP_MODIFIED_AFTER_CAPTURE")
-    if orig_dt is not None and dig_dt is not None:
-        if abs((dig_dt - orig_dt).total_seconds()) > 60.0:
-            is_edited_timestamp = True
-            flags.append("DATETIME_ORIGINAL_DIGITIZED_MISMATCH")
+    if (
+        orig_dt is not None
+        and dig_dt is not None
+        and abs((dig_dt - orig_dt).total_seconds()) > 60.0
+    ):
+        is_edited_timestamp = True
+        flags.append("DATETIME_ORIGINAL_DIGITIZED_MISMATCH")
 
     return ExifMetadataReport(
         has_exif=has_exif,

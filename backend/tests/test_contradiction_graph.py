@@ -2,14 +2,11 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequenc
 from contextlib import asynccontextmanager
 from io import BytesIO
 from types import SimpleNamespace
-from uuid import UUID, uuid4
+from typing import Self
+from uuid import uuid4
 
 import pymupdf
 import pytest
-from langgraph.checkpoint.memory import MemorySaver
-from PIL import ExifTags, Image
-from qdrant_client import AsyncQdrantClient
-
 from app.core.config import Settings
 from app.models.claim import Claim, EvidenceItem
 from app.schemas.claim import ArtifactType, ClaimDomain, ClaimStatus
@@ -45,6 +42,9 @@ from app.services.extractors.document_extractor import DocumentExtractor
 from app.services.extractors.vision_extractor import VisionExtractor
 from app.services.policy_rag import PolicyRagService
 from app.workers.tasks import execute_claim_packet_pipeline
+from langgraph.checkpoint.memory import MemorySaver
+from PIL import ExifTags, Image
+from qdrant_client import AsyncQdrantClient
 
 
 def _make_jpeg_with_exif(*, datetime_original: str) -> bytes:
@@ -315,7 +315,7 @@ class _InMemoryNeo4jSession:
     def __init__(self, graph: _InMemoryNeo4jGraph) -> None:
         self._graph = graph
 
-    async def __aenter__(self) -> "_InMemoryNeo4jSession":
+    async def __aenter__(self) -> Self:
         return self
 
     async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:

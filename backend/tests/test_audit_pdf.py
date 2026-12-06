@@ -1,11 +1,9 @@
 from collections.abc import AsyncIterator
-from datetime import datetime, timezone
-from uuid import UUID, uuid4
+from datetime import UTC, datetime
+from uuid import uuid4
 
 import pymupdf
 import pytest
-from httpx import ASGITransport, AsyncClient
-
 from app.core.auth import create_access_token
 from app.core.config import Settings, get_settings
 from app.core.database import get_db_session
@@ -15,10 +13,11 @@ from app.schemas.auth import UserPublic
 from app.schemas.claim import ClaimDomain, ClaimStatus
 from app.schemas.enums import UserRole
 from app.services.audit_pdf import build_claim_audit_packet_pdf
+from httpx import ASGITransport, AsyncClient
 
 
 def _sample_claim(*, claimant_id: str = "claimant-demo-01") -> Claim:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     claim_id = uuid4()
     return Claim(
         id=claim_id,

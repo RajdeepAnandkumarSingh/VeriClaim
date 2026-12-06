@@ -4,9 +4,10 @@ from uuid import UUID
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
+from app.schemas.agent import EvidenceInvestigationReport
+
 # Import shared enums from dedicated module (breaks claim ↔ agent circular import)
 from app.schemas.enums import ArtifactType, ClaimDomain, ClaimStatus
-from app.schemas.agent import EvidenceInvestigationReport
 from app.schemas.extraction import (
     ContradictionFinding,
     ContradictionReport,
@@ -17,17 +18,17 @@ from app.schemas.mcp_tools import DeterministicPayoutResponse
 # Re-export enums so existing consumers can still do:
 #   from app.schemas.claim import ClaimDomain, ClaimStatus, ArtifactType
 __all__ = [
+    "AdjusterDecisionRequest",
     "ArtifactType",
     "ClaimDomain",
-    "ClaimStatus",
-    "StoredArtifactResult",
-    "EvidenceArtifactResponse",
-    "ClaimStatusResponse",
     "ClaimProcessingResult",
-    "AdjusterDecisionRequest",
+    "ClaimStatus",
+    "ClaimStatusResponse",
+    "EvidenceArtifactResponse",
+    "HealthResponse",
     "ReviewQueueItem",
     "ReviewQueueResponse",
-    "HealthResponse",
+    "StoredArtifactResult",
 ]
 
 

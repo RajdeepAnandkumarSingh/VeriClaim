@@ -1,8 +1,9 @@
 import asyncio
+import hashlib
+import logging
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
-import hashlib
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
@@ -20,6 +21,7 @@ from fastapi import (
 )
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -67,6 +69,7 @@ from app.services.audit_pdf import build_claim_audit_packet_pdf
 from app.services.storage import StorageService, get_storage_service
 from app.workers.tasks import process_claim_packet
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/claims", tags=["claims"])
 
 
@@ -116,6 +119,11 @@ def _resolve_claimant_id(user: UserPublic) -> str:
 async def create_claim(
     domain: Annotated[ClaimDomain, Form(...)],
     background_tasks: BackgroundTasks,
+    current_user: Annotated[UserPublic, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    storage: Annotated[StorageService, Depends(get_storage_service)],
+    redis_client: Annotated[AsyncRedisGuardrailsProtocol, Depends(get_redis_client)],
+    settings: Annotated[Settings, Depends(get_settings)],
     claimant_id: Annotated[str | None, Form()] = None,
     policy_start_date: Annotated[str | None, Form()] = None,
     damage_photo: Annotated[UploadFile | None, File()] = None,
@@ -123,11 +131,6 @@ async def create_claim(
     voice_note: Annotated[UploadFile | None, File()] = None,
     policy_pdf: Annotated[UploadFile | None, File()] = None,
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
-    current_user: UserPublic = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db_session),
-    storage: StorageService = Depends(get_storage_service),
-    redis_client: AsyncRedisGuardrailsProtocol = Depends(get_redis_client),
-    settings: Settings = Depends(get_settings),
 ) -> ClaimStatusResponse:
     """Ingest a claim packet, persist artifacts, and schedule claim processing."""
     normalized_idem_key = (
@@ -345,8 +348,8 @@ def _claim_to_queue_item(claim: Claim) -> ReviewQueueItem:
     response_model=ReviewQueueResponse,
 )
 async def list_all_claims(
-    current_user: UserPublic = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db_session),
+    current_user: Annotated[UserPublic, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> ReviewQueueResponse:
     """Return claims scoped by role: all claims for ADJUSTER, own claims for CLAIMANT."""
     stmt = select(Claim).order_by(Claim.updated_at.desc())
@@ -366,8 +369,8 @@ async def list_all_claims(
     response_model=ReviewQueueResponse,
 )
 async def get_review_queue(
-    _current_user: UserPublic = Depends(require_role(UserRole.ADJUSTER)),
-    session: AsyncSession = Depends(get_db_session),
+    _current_user: Annotated[UserPublic, Depends(require_role(UserRole.ADJUSTER))],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> ReviewQueueResponse:
     """Return all claims currently paused at AWAITING_HUMAN_REVIEW (ADJUSTER only)."""
     claims_iter = await session.scalars(
@@ -387,7 +390,7 @@ def _apply_direct_adjuster_review(
     session: AsyncSession,
 ) -> EvidenceInvestigationReport:
     """Apply an adjuster review directly in PostgreSQL when no LangGraph checkpoint exists."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     payout_breakdown = _parse_payout_breakdown(claim.payout_breakdown)
     provisional_payout = (
         payout_breakdown.approved_payout if payout_breakdown is not None else 0.0
@@ -458,7 +461,8 @@ def _apply_direct_adjuster_review(
         for entry in raw_trail:
             try:
                 prior_trail.append(AuditTrailEntry.model_validate(entry))
-            except Exception:
+            except (ValidationError, ValueError, TypeError) as exc:
+                logger.debug("Skipping malformed prior audit trail entry: %s", exc)
                 continue
 
     audit_id = uuid4()
@@ -554,9 +558,9 @@ def _apply_direct_adjuster_review(
 async def submit_adjuster_review(
     claim_id: UUID,
     payload: AdjusterDecisionRequest,
-    current_user: UserPublic = Depends(require_role(UserRole.ADJUSTER)),
-    session: AsyncSession = Depends(get_db_session),
-    graph: CompiledStateGraph = Depends(get_hitl_graph),
+    current_user: Annotated[UserPublic, Depends(require_role(UserRole.ADJUSTER))],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    graph: Annotated[CompiledStateGraph, Depends(get_hitl_graph)],
 ) -> EvidenceInvestigationReport:
     """Resume a paused LangGraph claim investigation via Command(resume=...) or apply directly."""
     claim = await session.scalar(
@@ -576,10 +580,30 @@ async def submit_adjuster_review(
         )
 
     config = {"configurable": {"thread_id": str(claim_id)}}
-    snapshot = await graph.aget_state(config)
-    has_checkpoint = snapshot is not None and bool(getattr(snapshot, "values", None))
+    snapshot = None
+    can_resume_graph = False
+    try:
+        snapshot = await graph.aget_state(config)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "LangGraph aget_state failed for claim %s; falling back to direct DB review: %s",
+            claim_id,
+            exc,
+        )
+    else:
+        snapshot_next = getattr(snapshot, "next", None) if snapshot is not None else None
+        snapshot_values = getattr(snapshot, "values", None) if snapshot is not None else None
+        if snapshot_next and snapshot_values:
+            can_resume_graph = True
+        else:
+            logger.warning(
+                "LangGraph checkpoint missing or has empty next state for claim %s; "
+                "falling back to direct DB review.",
+                claim_id,
+            )
 
-    if has_checkpoint:
+    report: EvidenceInvestigationReport | None = None
+    if can_resume_graph:
         resume_payload = HumanReviewDecision(
             decision=payload.decision,
             reviewer_id=payload.reviewer_id or current_user.email,
@@ -587,18 +611,29 @@ async def submit_adjuster_review(
             override_amount=payload.adjusted_amount,
         ).model_dump(mode="json")
 
-        result = await graph.ainvoke(
-            Command(resume=resume_payload),
-            config=config,
-        )
-        raw_report = result.get("final_report")
-        if raw_report is None:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="LangGraph resume did not produce a finalized EvidenceInvestigationReport.",
+        try:
+            result = await graph.ainvoke(
+                Command(resume=resume_payload),
+                config=config,
             )
-        report = EvidenceInvestigationReport.model_validate(raw_report)
-    else:
+            raw_report = result.get("final_report") if isinstance(result, Mapping) else None
+            if raw_report is not None:
+                report = EvidenceInvestigationReport.model_validate(raw_report)
+            else:
+                logger.warning(
+                    "LangGraph resume returned no final_report for claim %s; "
+                    "falling back to direct DB review.",
+                    claim_id,
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "LangGraph ainvoke(Command(resume=...)) failed for claim %s; "
+                "falling back to direct DB review: %s",
+                claim_id,
+                exc,
+            )
+
+    if report is None:
         report = _apply_direct_adjuster_review(
             claim,
             payload=payload,
@@ -622,8 +657,8 @@ async def submit_adjuster_review(
 )
 async def download_audit_packet(
     claim_id: UUID,
-    current_user: UserPublic = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db_session),
+    current_user: Annotated[UserPublic, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> Response:
     """Generate and stream a cryptographically hashed Settlement Audit Packet PDF."""
     claim = await session.scalar(
@@ -653,7 +688,8 @@ async def download_audit_packet(
             .order_by(SettlementAuditRecord.created_at.asc())
         )
         audit_records = [r for r in rows if isinstance(r, SettlementAuditRecord)]
-    except Exception:
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Failed to load settlement audit records for claim %s: %s", claim_id, exc)
         audit_records = []
 
     packet = await asyncio.to_thread(
@@ -677,8 +713,8 @@ async def download_audit_packet(
 )
 async def get_claim(
     claim_id: UUID,
-    current_user: UserPublic = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db_session),
+    current_user: Annotated[UserPublic, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> ClaimStatusResponse:
     """Retrieve claim status and uploaded evidence metadata by claim ID."""
     claim = await session.scalar(

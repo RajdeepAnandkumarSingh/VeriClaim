@@ -1,8 +1,8 @@
+import hashlib
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
-from datetime import datetime, timezone
-from decimal import Decimal, ROUND_HALF_UP
-import hashlib
+from datetime import UTC, datetime
+from decimal import ROUND_HALF_UP, Decimal
 from uuid import uuid4
 
 from mcp.server.mcpserver import MCPServer
@@ -21,6 +21,7 @@ from app.schemas.mcp_tools import (
     ProvisionalSettlementResponse,
 )
 
+
 class McpDomainError(Exception):
     """Domain error carrying a structured McpErrorCode."""
 
@@ -31,7 +32,7 @@ class McpDomainError(Exception):
         self.details = details or {}
 
 _TWO_PLACES = Decimal("0.01")
-_HUNDRED = Decimal("100")
+_HUNDRED = Decimal(100)
 _ZERO = Decimal("0.00")
 
 mcp = MCPServer("vericlaim-payout-ledger")
@@ -123,7 +124,7 @@ async def record_provisional_settlement_impl(
     """Write an immutable append-only settlement audit record with (claim_id + step_id) idempotency."""
     scope_factory = session_scope_factory or _override_session_scope or worker_session_scope
     audit_id = uuid4()
-    recorded_at = datetime.now(timezone.utc)
+    recorded_at = datetime.now(UTC)
     normalized_amount = float(_money(request.approved_amount))
     normalized_status = request.status.strip().upper()
     clean_notes = request.audit_notes.strip()

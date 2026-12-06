@@ -1,7 +1,7 @@
-from collections.abc import Awaitable, Callable, Mapping, Sequence
-from datetime import datetime, timezone
 import logging
-from typing import Literal, Protocol
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from datetime import UTC, datetime
+from typing import Literal, Protocol, Self
 
 from neo4j import AsyncDriver, AsyncGraphDatabase
 
@@ -153,7 +153,7 @@ class CypherTransactionProtocol(Protocol):
 class CypherSessionProtocol(Protocol):
     """Minimal protocol for an async Neo4j session."""
 
-    async def __aenter__(self) -> "CypherSessionProtocol": ...
+    async def __aenter__(self) -> Self: ...
 
     async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None: ...
 
@@ -325,7 +325,7 @@ def _build_graph_parameters(
         "claim_id": claim_id,
         "domain": domain,
         "status": status,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(UTC).isoformat(),
         "claimant_id": claimant_id.strip() if claimant_id else None,
         "vendor": vendor_payload,
         "image_hashes": image_hashes,
@@ -524,7 +524,7 @@ class EvidenceGraphService:
             async with self._driver.session() as session:
                 result = await session.execute_read(_read_tx)
             return list(result)  # type: ignore[arg-type]
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "Neo4j relationship risk query failed for claim %s; failing gracefully: %s",
                 claim_id,

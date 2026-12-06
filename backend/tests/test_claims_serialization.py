@@ -1,10 +1,7 @@
-from datetime import datetime, timezone
-from types import SimpleNamespace
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
-from httpx import ASGITransport, AsyncClient
-
 from app.api.claims import (
     _claim_to_queue_item,
     _claim_to_status_response,
@@ -23,6 +20,7 @@ from app.schemas.claim import (
 )
 from app.schemas.enums import UserRole
 from app.schemas.mcp_tools import DeterministicPayoutResponse
+from httpx import ASGITransport, AsyncClient
 
 
 def _make_claim_with_payout(
@@ -30,7 +28,7 @@ def _make_claim_with_payout(
     *,
     status: ClaimStatus = ClaimStatus.AWAITING_HUMAN_REVIEW,
 ) -> Claim:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     return Claim(
         id=uuid4(),
         domain=ClaimDomain.HEALTH,

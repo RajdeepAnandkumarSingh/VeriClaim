@@ -1,9 +1,9 @@
 import asyncio
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
-import re
+from datetime import UTC, datetime
 from typing import Literal, Protocol
 from uuid import UUID
 
@@ -23,11 +23,17 @@ from app.core.telemetry import (
 )
 from app.mcp_servers.claims_forensics_server import (
     check_duplicate_image_hash as default_check_duplicate_image_hash,
+)
+from app.mcp_servers.claims_forensics_server import (
     lookup_vendor_history as default_lookup_vendor_history,
+)
+from app.mcp_servers.claims_forensics_server import (
     verify_exif_timeline as default_verify_exif_timeline,
 )
 from app.mcp_servers.payout_ledger_server import (
     calculate_deterministic_payout as default_calculate_deterministic_payout,
+)
+from app.mcp_servers.payout_ledger_server import (
     record_provisional_settlement as default_record_provisional_settlement,
 )
 from app.schemas.agent import (
@@ -54,7 +60,10 @@ from app.schemas.mcp_tools import (
     VendorHistoryResponse,
 )
 from app.schemas.routing import ModelRoutingRequest
-from app.services.contradiction_engine import ContradictionEngine, canonicalize_part_terms
+from app.services.contradiction_engine import (
+    ContradictionEngine,
+    canonicalize_part_terms,
+)
 from app.services.routing_cache import ModelRouter
 from app.services.security_guard import PromptInjectionGuard
 
@@ -103,7 +112,7 @@ class ClaimGraphDependencies:
 
 
 def _now_utc() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _build_initial_query(facts: UnifiedClaimFacts) -> str:

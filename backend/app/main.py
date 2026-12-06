@@ -21,7 +21,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         print("STARTUP: initializing database...", flush=True)
         await asyncio.wait_for(init_db(), timeout=20.0)
         print("STARTUP: database ready.", flush=True)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         print(f"STARTUP WARNING: init_db skipped: {exc!r}", flush=True)
 
     try:
@@ -29,7 +29,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         async with get_session_factory()() as session:
             await asyncio.wait_for(seed_demo_users(session), timeout=15.0)
         print("STARTUP: demo users ready.", flush=True)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         print(f"STARTUP WARNING: demo user seed skipped: {exc!r}", flush=True)
 
     try:
@@ -37,7 +37,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         storage = get_storage_service()
         await asyncio.wait_for(storage.ensure_bucket_exists(), timeout=15.0)
         print("STARTUP: storage ready.", flush=True)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         print(f"STARTUP WARNING: storage check skipped: {exc!r}", flush=True)
 
     try:

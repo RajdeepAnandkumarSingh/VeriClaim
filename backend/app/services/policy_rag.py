@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import math
 import re
 from collections.abc import Sequence
@@ -16,6 +17,8 @@ from app.services.embeddings import (
     lightweight_rerank_pairs_sync,
 )
 from app.services.routing_cache import SemanticPolicyCache
+
+logger = logging.getLogger(__name__)
 
 _SECTION_HEADING_PATTERN = re.compile(
     r"^(?:"
@@ -311,7 +314,7 @@ def _load_sentence_transformer_sync(model_name: str) -> EmbeddingModelProtocol:
 
     try:
         return SentenceTransformer(model_name, device="cpu")
-    except Exception:
+    except (OSError, RuntimeError, ValueError):
         return SentenceTransformer(model_name, device="cpu", local_files_only=True)
 
 
@@ -321,7 +324,7 @@ def _load_cross_encoder_sync(model_name: str) -> CrossEncoderProtocol:
 
     try:
         return CrossEncoder(model_name, device="cpu")
-    except Exception:
+    except (OSError, RuntimeError, ValueError):
         return CrossEncoder(model_name, device="cpu", local_files_only=True)
 
 
@@ -449,9 +452,9 @@ class PolicyRagService:
                     field_name="policy_id",
                     field_schema=models.PayloadSchemaType.KEYWORD,
                 )
-            except Exception:
+            except Exception as exc:  # noqa: BLE001
                 # In-memory Qdrant clients do not require remote payload index creation.
-                pass
+                logger.debug("Skipping payload index creation on Qdrant client: %s", exc)
 
     async def _hydrate_bm25_from_qdrant(self, policy_id: str) -> _Bm25PolicyIndex | None:
         """Reconstruct a BM25 index from persisted Qdrant payloads if missing in memory."""

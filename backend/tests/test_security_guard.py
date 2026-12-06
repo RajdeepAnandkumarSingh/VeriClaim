@@ -1,10 +1,6 @@
 from uuid import uuid4
 
-from httpx import ASGITransport, AsyncClient
-from langgraph.checkpoint.memory import MemorySaver
-from langgraph.types import Command
 import pytest
-
 from app.agents.claim_graph import ClaimGraphDependencies, create_claim_graph
 from app.core.telemetry import (
     observe,
@@ -27,6 +23,9 @@ from app.schemas.extraction import (
     VoiceTranscript,
 )
 from app.services.security_guard import PromptInjectionGuard
+from httpx import ASGITransport, AsyncClient
+from langgraph.checkpoint.memory import MemorySaver
+from langgraph.types import Command
 
 
 def test_prompt_injection_guard_detects_adversarial_invoice_and_sanitizes() -> None:

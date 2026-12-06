@@ -1,4 +1,5 @@
 import asyncio
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
@@ -31,8 +32,8 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 )
 async def register(
     payload: UserRegisterRequest,
-    session: AsyncSession = Depends(get_db_session),
-    settings: Settings = Depends(get_settings),
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> AuthTokenResponse:
     """Register a new CLAIMANT user account and return an access token."""
     existing = await session.scalar(select(User).where(User.email == payload.email))
@@ -67,8 +68,8 @@ async def register(
 )
 async def login(
     payload: UserLoginRequest,
-    session: AsyncSession = Depends(get_db_session),
-    settings: Settings = Depends(get_settings),
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> AuthTokenResponse:
     """Validate email and password credentials and return a signed JWT."""
     user = await session.scalar(select(User).where(User.email == payload.email))
@@ -99,8 +100,8 @@ async def login(
     response_model=UserPublic,
 )
 async def get_me(
-    current_user: UserPublic = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db_session),
+    current_user: Annotated[UserPublic, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> UserPublic:
     """Return the authenticated user's profile."""
     db_user = await session.scalar(select(User).where(User.id == current_user.id))

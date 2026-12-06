@@ -1,21 +1,16 @@
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from io import BytesIO
 from types import SimpleNamespace
+from typing import Self
 from uuid import UUID, uuid4
 
 import pymupdf
 import pytest
-from fastapi.routing import APIRoute
-from httpx import ASGITransport, AsyncClient
-from langgraph.checkpoint.memory import MemorySaver
-from PIL import ExifTags, Image
-from pydantic import ValidationError
-from qdrant_client import AsyncQdrantClient
-
 from app.agents.claim_graph import ClaimGraphDependencies, create_claim_graph
-from app.api.claims import get_hitl_graph, router as claims_router
+from app.api.claims import get_hitl_graph
+from app.api.claims import router as claims_router
 from app.core.auth import get_current_user
 from app.core.config import Settings
 from app.core.database import get_db_session
@@ -58,6 +53,12 @@ from app.services.extractors.document_extractor import DocumentExtractor
 from app.services.extractors.vision_extractor import VisionExtractor
 from app.services.policy_rag import PolicyRagService
 from app.workers.tasks import execute_claim_packet_pipeline
+from fastapi.routing import APIRoute
+from httpx import ASGITransport, AsyncClient
+from langgraph.checkpoint.memory import MemorySaver
+from PIL import ExifTags, Image
+from pydantic import ValidationError
+from qdrant_client import AsyncQdrantClient
 
 
 def _make_high_value_jpeg() -> bytes:
@@ -191,7 +192,7 @@ class _FakeNeo4jSession:
     def __init__(self, store: dict[str, dict[str, object]]) -> None:
         self._store = store
 
-    async def __aenter__(self) -> "_FakeNeo4jSession":
+    async def __aenter__(self) -> Self:
         return self
 
     async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
@@ -270,7 +271,7 @@ async def test_hitl_review_queue_and_adjuster_approval_e2e() -> None:
     """Simulate a flagged high-value claim pausing in review-queue and resuming on APPROVED."""
     claim_id = uuid4()
     older_claim_id = uuid4()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     photo_bytes = _make_high_value_jpeg()
     invoice_bytes = _make_high_value_invoice_pdf()
@@ -389,7 +390,7 @@ async def test_hitl_review_queue_and_adjuster_approval_e2e() -> None:
                 audits_db.append(obj)
 
         async def commit(self) -> None:
-            claim_record.updated_at = datetime.now(timezone.utc)
+            claim_record.updated_at = datetime.now(UTC)
             self.commits += 1
 
     @asynccontextmanager
@@ -589,3 +590,157 @@ async def test_hitl_review_queue_and_adjuster_approval_e2e() -> None:
     finally:
         app.dependency_overrides.clear()
         await qdrant_client.close()
+
+
+async def test_submit_adjuster_review_falls_back_when_checkpoint_invalid_or_empty() -> None:
+    """Verify POST /{claim_id}/review falls back to direct DB updates instead of 500."""
+    from app.schemas.agent import ClaimInvestigationState
+
+    now = datetime.now(UTC)
+    adjuster = UserPublic(
+        user_id=uuid4(),
+        email="adjuster@vericlaim.demo",
+        role=UserRole.ADJUSTER,
+        full_name="Senior Adjuster",
+    )
+
+    def _make_claim(cid: UUID) -> Claim:
+        return Claim(
+            id=cid,
+            domain=ClaimDomain.AUTO,
+            status=ClaimStatus.AWAITING_HUMAN_REVIEW,
+            claimant_id="claimant-fallback-01",
+            fraud_score=0.25,
+            payout_breakdown={
+                "claim_id": str(cid),
+                "approved_payout": 1350.0,
+                "capped_amount": 1850.0,
+                "deductible_applied": 500.0,
+                "depreciation_applied": 0.0,
+                "rejected_amount": 0.0,
+                "line_item_decisions": [],
+                "calculation_notes": "Provisional payout before HITL review.",
+            },
+            investigation_report={
+                "claim_id": str(cid),
+                "domain": "AUTO",
+                "decision_status": "AWAITING_HUMAN_REVIEW",
+                "approved_payout": 1350.0,
+                "fraud_score": 0.25,
+                "retrieval_confidence": 0.9,
+                "requires_human_review": True,
+                "audit_trail": [],
+                "summary": "Awaiting review",
+                "generated_at": now.isoformat(),
+            },
+            created_at=now,
+            updated_at=now,
+            artifacts=[],
+        )
+
+    class _SessionStub:
+        def __init__(self, target_claim: Claim, audits: list[SettlementAuditRecord]) -> None:
+            self._claim = target_claim
+            self._audits = audits
+
+        async def scalar(self, _stmt: object) -> Claim | None:
+            return self._claim
+
+        def add(self, obj: object) -> None:
+            if isinstance(obj, SettlementAuditRecord):
+                self._audits.append(obj)
+
+        async def commit(self) -> None:
+            self._claim.updated_at = datetime.now(UTC)
+
+    # Case 1: aget_state raises Pydantic ValidationError (empty/corrupt checkpoint)
+    cid_1 = uuid4()
+    claim_1 = _make_claim(cid_1)
+    audits_1: list[SettlementAuditRecord] = []
+
+    class _ValidationErrorGraph:
+        async def aget_state(self, _config: object) -> object:
+            ClaimInvestigationState.model_validate({})
+            raise AssertionError("unreachable")
+
+        async def ainvoke(self, *_args: object, **_kwargs: object) -> object:
+            raise AssertionError("ainvoke should not be called when aget_state fails")
+
+    # Case 2: aget_state returns empty snapshot.next
+    cid_2 = uuid4()
+    claim_2 = _make_claim(cid_2)
+    audits_2: list[SettlementAuditRecord] = []
+
+    class _EmptyNextGraph:
+        async def aget_state(self, _config: object) -> SimpleNamespace:
+            return SimpleNamespace(values={"claim_id": str(cid_2)}, next=())
+
+        async def ainvoke(self, *_args: object, **_kwargs: object) -> object:
+            raise AssertionError("ainvoke should not be called when snapshot.next is empty")
+
+    # Case 3: ainvoke raises runtime exception during resume
+    cid_3 = uuid4()
+    claim_3 = _make_claim(cid_3)
+    audits_3: list[SettlementAuditRecord] = []
+
+    class _FailingInvokeGraph:
+        async def aget_state(self, _config: object) -> SimpleNamespace:
+            return SimpleNamespace(values={"claim_id": str(cid_3)}, next=("hitl_gate",))
+
+        async def ainvoke(self, *_args: object, **_kwargs: object) -> object:
+            raise RuntimeError("Transient checkpoint resume failure")
+
+    scenarios = [
+        (
+            cid_1,
+            claim_1,
+            audits_1,
+            _ValidationErrorGraph(),
+            {"decision": "APPROVED", "adjusted_amount": None, "reviewer_notes": "Fallback approve"},
+            "HUMAN_APPROVED",
+            1350.0,
+        ),
+        (
+            cid_2,
+            claim_2,
+            audits_2,
+            _EmptyNextGraph(),
+            {"decision": "OVERRIDDEN", "adjusted_amount": 900.0, "reviewer_notes": "Adjusted payout"},
+            "HUMAN_OVERRIDDEN",
+            900.0,
+        ),
+        (
+            cid_3,
+            claim_3,
+            audits_3,
+            _FailingInvokeGraph(),
+            {"decision": "REJECTED", "adjusted_amount": None, "reviewer_notes": "Denied on audit"},
+            "REJECTED",
+            0.0,
+        ),
+    ]
+
+    for cid, target_claim, audits, fake_graph, req_json, expected_status, expected_payout in scenarios:
+        session_stub = _SessionStub(target_claim, audits)
+        app.dependency_overrides[get_current_user] = lambda: adjuster
+        app.dependency_overrides[get_db_session] = lambda s=session_stub: s
+        app.dependency_overrides[get_hitl_graph] = lambda g=fake_graph: g
+        try:
+            transport = ASGITransport(app=app)
+            async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+                resp = await client.post(f"/api/v1/claims/{cid}/review", json=req_json)
+        finally:
+            app.dependency_overrides.clear()
+
+        assert resp.status_code == 200, resp.text
+        report = EvidenceInvestigationReport.model_validate(resp.json())
+        assert target_claim.status == ClaimStatus.COMPLETED
+        assert report.decision_status == expected_status
+        assert report.human_decision == req_json["decision"]
+        assert report.approved_payout == expected_payout
+        assert len(audits) == 1
+        assert audits[0].approved_amount == expected_payout
+        assert adjuster.email in audits[0].audit_notes
+        assert len(report.audit_trail) == 1
+        assert report.audit_trail[0].details["reviewer_id"] == adjuster.email
+        assert report.audit_trail[0].details["notes"] == req_json["reviewer_notes"]
