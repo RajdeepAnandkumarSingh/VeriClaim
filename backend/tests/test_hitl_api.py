@@ -598,7 +598,7 @@ async def test_submit_adjuster_review_falls_back_when_checkpoint_invalid_or_empt
 
     now = datetime.now(UTC)
     adjuster = UserPublic(
-        user_id=uuid4(),
+        id=uuid4(),
         email="adjuster@vericlaim.demo",
         role=UserRole.ADJUSTER,
         full_name="Senior Adjuster",
@@ -720,11 +720,14 @@ async def test_submit_adjuster_review_falls_back_when_checkpoint_invalid_or_empt
         ),
     ]
 
+    def _bind(value: object) -> Callable[[], object]:
+        return lambda: value
+
     for cid, target_claim, audits, fake_graph, req_json, expected_status, expected_payout in scenarios:
         session_stub = _SessionStub(target_claim, audits)
-        app.dependency_overrides[get_current_user] = lambda: adjuster
-        app.dependency_overrides[get_db_session] = lambda s=session_stub: s
-        app.dependency_overrides[get_hitl_graph] = lambda g=fake_graph: g
+        app.dependency_overrides[get_current_user] = _bind(adjuster)
+        app.dependency_overrides[get_db_session] = _bind(session_stub)
+        app.dependency_overrides[get_hitl_graph] = _bind(fake_graph)
         try:
             transport = ASGITransport(app=app)
             async with AsyncClient(transport=transport, base_url="http://testserver") as client:
