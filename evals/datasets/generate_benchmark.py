@@ -1,7 +1,7 @@
 """Generate the 30-case golden benchmark dataset in evals/datasets/golden_claims.json."""
 
-from pathlib import Path
 import sys
+from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _BACKEND_DIR = _REPO_ROOT / "backend"
@@ -11,6 +11,7 @@ if str(_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(_BACKEND_DIR))
 
 from app.schemas.claim import ClaimDomain
+
 from evals.schemas import GoldenClaimCase, GoldenDataset, GoldenLineItem
 
 _DEDUCTIBLE = 500.0

@@ -1,13 +1,14 @@
 """End-to-end VeriClaim benchmark runner producing JSON & Markdown scorecards."""
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping, Sequence
-from datetime import datetime, timezone
 import math
-from pathlib import Path
 import re
 import sys
 import time
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Self
 from uuid import uuid4
 
 import pymupdf
@@ -50,6 +51,7 @@ from app.services.extractors.document_extractor import DocumentExtractor
 from app.services.policy_rag import PolicyRagService, tokenize_lexical
 from app.services.routing_cache import ModelRouter
 from app.services.security_guard import PromptInjectionGuard
+
 from evals.datasets.generate_benchmark import main as generate_dataset_main
 from evals.schemas import (
     BenchmarkScorecard,
@@ -239,7 +241,7 @@ class _InMemoryNeo4jSession:
     def __init__(self, store: dict[str, dict[str, object]]) -> None:
         self._store = store
 
-    async def __aenter__(self) -> "_InMemoryNeo4jSession":
+    async def __aenter__(self) -> Self:
         return self
 
     async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
@@ -629,7 +631,7 @@ async def run_all_benchmarks() -> BenchmarkScorecard:
     return BenchmarkScorecard(
         dataset_version=dataset.version,
         total_cases=n,
-        generated_at_utc=datetime.now(timezone.utc).isoformat(),
+        generated_at_utc=datetime.now(UTC).isoformat(),
         extraction=ExtractionMetrics(
             total_cases=n,
             field_precision=round(field_prec, 4),

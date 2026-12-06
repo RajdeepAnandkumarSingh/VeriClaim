@@ -2,9 +2,8 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
-
 from app.schemas.claim import ClaimDomain
+from pydantic import BaseModel, ConfigDict, Field
 
 ScenarioType = Literal[
     "clean",

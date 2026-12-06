@@ -1,13 +1,13 @@
 """One-command demo seeder loading 4 realistic claims into MinIO, PostgreSQL, Qdrant, and Neo4j."""
 
 import asyncio
+import sys
 from io import BytesIO
 from pathlib import Path
-import sys
 from uuid import NAMESPACE_URL, UUID, uuid5
 
-from PIL import Image
 import pymupdf
+from PIL import Image
 from sqlalchemy import delete
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -19,7 +19,6 @@ from app.core.database import close_db, get_session_factory, init_db
 from app.mcp_servers.payout_ledger_server import calculate_deterministic_payout_impl
 from app.models.claim import Claim, EvidenceItem
 from app.schemas.claim import ArtifactType, ClaimDomain, ClaimStatus
-from app.schemas.mcp_tools import DeterministicPayoutRequest
 from app.schemas.extraction import (
     ContradictionFinding,
     ContradictionReport,
@@ -27,15 +26,13 @@ from app.schemas.extraction import (
     ContradictionType,
     DamageAssessment,
     DamageSeverity,
-    DuplicatePhotoMatch,
     ExifMetadataReport,
-    GraphFraudReport,
     InvoiceExtraction,
     InvoiceLineItem,
-    PolicyClauseHit,
     UnifiedClaimFacts,
     VoiceTranscript,
 )
+from app.schemas.mcp_tools import DeterministicPayoutRequest
 from app.services.contradiction_engine import ContradictionEngine
 from app.services.evidence_graph import EvidenceGraphService
 from app.services.policy_rag import PolicyRagService
