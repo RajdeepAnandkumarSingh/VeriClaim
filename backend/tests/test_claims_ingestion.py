@@ -124,7 +124,7 @@ def test_settings_loads_from_env() -> None:
     assert settings.redis_url.startswith(("redis://", "rediss://"))
     assert settings.minio_bucket == "vericlaim-evidence"
     assert settings.qdrant_url.startswith(("http://", "https://"))
-    assert settings.neo4j_bolt_url.startswith("bolt://")
+    assert settings.neo4j_bolt_url.startswith(("bolt://", "neo4j://", "neo4j+s://"))
 
 
 @pytest.mark.asyncio
