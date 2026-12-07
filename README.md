@@ -87,6 +87,21 @@ flowchart LR
 
 ---
 
+## 🌍 v1.1.0 Enterprise & Multi-Region Capabilities
+
+- **ISO 4217 Multi-Currency & Regionalization (`backend/app/core/regional.py`)**
+  - Enforces minor-unit decimal exponents (`USD`/`INR`/`EUR`/`GBP`/`AED` = 2 decimals, `JPY`/`KRW` = 0, `KWD`/`BHD` = 3) via `ROUND_HALF_UP`, region profiles (`US`, `IN`, `EU`, `UK`, `AE`) for date parsing (`MDY` vs. `DMY`) and tax IDs (`EIN`, `GSTIN`, `VAT`, `TRN`), and immutable `FXConversionSnapshot` records on cross-currency claims and Audit Packet PDFs.
+- **Domain-Accurate Policy Adjudication & Fraud Graph (`v1.1.0`)**
+  - Pure Python `Decimal` math supports category `sub_limits`, `zero_depreciation` riders, compulsory + voluntary deductibles, and percentage `copay_percent`.
+  - Neo4j Relationship & Velocity Fraud Engine adds `DUPLICATE_VENDOR_INVOICE` (`vendor + invoice_number`) and `REPEAT_ASSET_CLAIM` (VIN / registration / member ID) checks alongside perceptual-hash photo reuse (`Hamming <= 5`), 30-day early policy inception, and vendor velocity (`>= 3` claimants).
+  - Supports a `NEEDS_ADDITIONAL_EVIDENCE` adjuster review action allowing claimants to upload supplemental evidence directly onto an existing claim.
+- **Privacy, Concurrency & Distributed Reliability**
+  - **Local PII/PHI Redaction (`backend/app/security/pii_redactor.py`):** Masks emails, phone numbers, SSNs, Aadhaar, PAN, and passport IDs into indexed placeholders (`[EMAIL_1]`, `[PHONE_1]`, `[GOV_ID_1]`) before external LLM inference.
+  - **Optimistic Concurrency Control (`OCC`):** Enforces `Claim.version` checks on `POST /api/v1/claims/{claim_id}/review`, returning `409 Conflict` on stale concurrent adjuster updates.
+  - **Transactional Outbox & Dead-Letter Triage:** Persists `outbox_events` atomically within PostgreSQL claim transactions for Neo4j/Qdrant synchronization and routes poison-pill extraction failures to `FAILED_MANUAL_TRIAGE`.
+
+---
+
 ## 📊 Deterministic Regression Suite (`evals/benchmarks/latest_scorecard.md`)
 
 Evaluated across **30 synthetic golden cases** (`evals/datasets/golden_claims.json` · [`evals/benchmarks/latest_scorecard.md`](evals/benchmarks/latest_scorecard.md)) spanning `AUTO`, `HEALTH`, `WARRANTY`, and `LOGISTICS` (12 clean claims, 6 visual-to-invoice mismatches, 4 duplicate image hashes, 4 EXIF timeline anomalies, and 4 prompt-injection attacks). Quality gates: **PASS** (`Fraud Recall >= 0.85`, `Payout MAE <= 1.0`).
