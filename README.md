@@ -79,10 +79,11 @@ flowchart LR
     Graph -->|"Gemini Cloud / Self-Hosted SLM-LLM"| Router["ModelRouter (Gemini 3.5 Flash-Lite / Configurable SLM-LLM)"]
 
     API -->|"/metrics"| Prom["Prometheus Telemetry & Optional Langfuse @observe"]
-    ## System Architecture
-
-    ![VeriClaim System Architecture](docs/images/architecture.png)
 ```
+
+### Visual Architecture Blueprint
+
+![VeriClaim System Architecture](docs/images/architecture.png)
 
 ---
 
