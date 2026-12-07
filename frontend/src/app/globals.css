@@ -1380,3 +1380,24 @@ h4,
   display: flex;
   justify-content: flex-end;
 }
+
+.modal-card-wide {
+  max-width: 650px;
+  max-height: calc(100vh - 2.5rem);
+  overflow-y: auto;
+}
+
+.modal-notice {
+  margin-top: 0.9rem;
+  padding: 0.8rem 0.95rem;
+  border-radius: 10px;
+  border: 1px solid rgba(99, 91, 255, 0.22);
+  background: rgba(99, 91, 255, 0.05);
+  color: var(--ink-secondary);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+.modal-notice strong {
+  color: var(--ink-primary);
+}

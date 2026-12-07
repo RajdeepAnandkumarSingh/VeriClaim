@@ -124,7 +124,7 @@ export function AuthView({
                 Multimodal claim verification built for zero-trust auditing.
               </span>{" "}
               <span className="hero-headline-muted">
-                Cross-check damage photos, invoices, voice notes, and policy contracts with GraphRAG and Human-in-the-Loop checkpoints.
+                Cross-check damage photos, invoices, voice notes, and policy contracts with Neo4j fraud graphs and Human-in-the-Loop checkpoints.
               </span>
             </h2>
 

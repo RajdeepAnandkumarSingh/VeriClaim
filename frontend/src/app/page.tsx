@@ -3,12 +3,10 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { AdjusterWorkbench } from "@/components/AdjusterWorkbench";
+import { AboutModal } from "@/components/AboutModal";
 import { AuthView } from "@/components/AuthView";
 import { CustomerPortal } from "@/components/CustomerPortal";
-import {
-  HowItWorksModal,
-  type HowItWorksStep,
-} from "@/components/HowItWorksModal";
+import { HowItWorksModal } from "@/components/HowItWorksModal";
 import { StripeRibbonBackground } from "@/components/StripeRibbonBackground";
 import { VeriClaimLogo } from "@/components/VeriClaimLogo";
 import { useAuth } from "@/context/AuthContext";
@@ -20,9 +18,7 @@ export default function HomePage() {
   const [demoSubmitting, setDemoSubmitting] = useState(false);
   const [demoError, setDemoError] = useState<string | null>(null);
   const [howItWorksOpen, setHowItWorksOpen] = useState(false);
-  const [highlightStep, setHighlightStep] = useState<HowItWorksStep | null>(
-    null,
-  );
+  const [aboutOpen, setAboutOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -53,11 +49,6 @@ export default function HomePage() {
     [login],
   );
 
-  const openHowItWorks = useCallback((step: HowItWorksStep | null = null) => {
-    setHighlightStep(step);
-    setHowItWorksOpen(true);
-  }, []);
-
   const isLanding = !initializing && !user;
 
   return (
@@ -76,41 +67,23 @@ export default function HomePage() {
                   : "Multimodal Claim Verification & Fraud Audit"
               }
             />
-
-            {isLanding && (
-              <nav className="landing-nav" aria-label="Platform Capabilities">
-                <button
-                  type="button"
-                  className="landing-nav-btn"
-                  onClick={() => openHowItWorks(1)}
-                >
-                  Multimodal AI
-                </button>
-                <button
-                  type="button"
-                  className="landing-nav-btn"
-                  onClick={() => openHowItWorks(2)}
-                >
-                  Fraud Graph
-                </button>
-                <button
-                  type="button"
-                  className="landing-nav-btn"
-                  onClick={() => openHowItWorks(3)}
-                >
-                  HITL Audit
-                </button>
-              </nav>
-            )}
           </div>
 
           <div className="topbar-actions">
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              onClick={() => openHowItWorks(null)}
+              onClick={() => setHowItWorksOpen(true)}
             >
               How It Works
+            </button>
+
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setAboutOpen(true)}
+            >
+              About
             </button>
 
             <a
@@ -232,8 +205,12 @@ export default function HomePage() {
 
       <HowItWorksModal
         open={howItWorksOpen}
-        highlightStep={highlightStep}
         onClose={() => setHowItWorksOpen(false)}
+      />
+
+      <AboutModal
+        open={aboutOpen}
+        onClose={() => setAboutOpen(false)}
       />
     </div>
   );
