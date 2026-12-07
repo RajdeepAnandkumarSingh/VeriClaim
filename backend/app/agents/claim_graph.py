@@ -466,6 +466,8 @@ def create_claim_graph(
                 ContradictionType.HIGH_VENDOR_VELOCITY,
                 ContradictionType.VENDOR_CLAIMANT_COLLUSION,
                 ContradictionType.EARLY_POLICY_INCEPTION_CLAIM,
+                ContradictionType.DUPLICATE_VENDOR_INVOICE,
+                ContradictionType.REPEAT_ASSET_CLAIM,
             } and prior_finding.contradiction_type not in existing_types:
                 findings.append(prior_finding)
                 existing_types.add(prior_finding.contradiction_type)
@@ -847,6 +849,8 @@ def create_claim_graph(
             retrieval_confidence=state.retrieval_confidence,
             requires_human_review=state.requires_human_review,
             human_decision=state.human_decision,
+            currency_code=state.currency_code,
+            region_code=state.region_code,
             routed_tier=state.routed_tier,
             cache_hit=state.cache_hit,
             injection_detected=state.injection_detected,

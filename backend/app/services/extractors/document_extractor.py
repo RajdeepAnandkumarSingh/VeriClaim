@@ -17,6 +17,7 @@ from app.schemas.extraction import (
     PolicyClauseHit,
     PolicyDocumentExtraction,
 )
+from app.security.pii_redactor import PiiRedactor, restore_pii
 
 _PHONE_PATTERN = re.compile(
     r"(?:Phone|Tel|Mobile|Contact|Ph)\s*[:#-]?\s*(\+?\d[\d\s\-().]{7,}\d)",
@@ -36,6 +37,10 @@ _GRAND_TOTAL_PATTERN = re.compile(
 )
 _VENDOR_LABELED_PATTERN = re.compile(
     r"(?:Vendor|Garage|Repair\s*Shop|Hospital|Clinic|Provider|Billed\s*By)\s*[:#-]\s*(.+)",
+    re.IGNORECASE,
+)
+_INVOICE_NUMBER_PATTERN = re.compile(
+    r"(?:Invoice|Bill|Receipt)\s*(?:No\.?|Number|#)\s*[:#-]?\s*([A-Z0-9][A-Z0-9\-/]{2,31})",
     re.IGNORECASE,
 )
 _POLICY_NUMBER_PATTERN = re.compile(
@@ -238,6 +243,9 @@ def _parse_invoice_locally(
     date_match = _DATE_LABELED_PATTERN.search(raw_text)
     invoice_date = _normalize_date(date_match.group(1)) if date_match else None
 
+    inv_num_match = _INVOICE_NUMBER_PATTERN.search(raw_text)
+    invoice_number = inv_num_match.group(1).strip() if inv_num_match else None
+
     line_items = _extract_line_items_from_tables(tables)
     if not line_items:
         line_items = _extract_line_items_from_text(raw_text)
@@ -252,6 +260,7 @@ def _parse_invoice_locally(
         vendor_name=vendor_name,
         vendor_phone=vendor_phone,
         vendor_gst_or_tax_id=vendor_gst_or_tax_id,
+        invoice_number=invoice_number,
         invoice_date=invoice_date,
         line_items=line_items,
         grand_total=grand_total,
@@ -320,12 +329,22 @@ class DocumentExtractor:
         if force_mock or not self._settings.gemini_api_key.strip():
             return _parse_invoice_locally(raw_text, tables)
 
+        redactor = PiiRedactor()
+        masked_raw_text = redactor.redact_text(raw_text)
+        masked_tables = [
+            [
+                [redactor.redact_text(cell) if cell is not None else None for cell in row]
+                for row in table
+            ]
+            for table in tables
+        ]
+
         client = genai.Client(api_key=self._settings.gemini_api_key)
         prompt = (
             "Extract structured invoice metadata and every line item from the following "
             "PDF text and pdfplumber table rows. Normalize invoice_date to YYYY-MM-DD.\n\n"
-            f"RAW_TEXT:\n{raw_text}\n\n"
-            f"EXTRACTED_TABLES_JSON:\n{json.dumps(tables)}"
+            f"RAW_TEXT:\n{masked_raw_text}\n\n"
+            f"EXTRACTED_TABLES_JSON:\n{json.dumps(masked_tables)}"
         )
         response = await client.aio.models.generate_content(
             model=self._settings.gemini_text_model,
@@ -340,12 +359,28 @@ class DocumentExtractor:
             raise ValueError("Gemini LLM returned an empty invoice extraction response.")
 
         payload = _LlmInvoicePayload.model_validate_json(response.text)
+        pmap = redactor.placeholder_map
+        inv_num_match = _INVOICE_NUMBER_PATTERN.search(raw_text)
+        restored_line_items = [
+            InvoiceLineItem(
+                description=restore_pii(item.description, pmap),
+                quantity=item.quantity,
+                unit_price=item.unit_price,
+                total=item.total,
+            )
+            for item in payload.line_items
+        ]
         return InvoiceExtraction(
-            vendor_name=payload.vendor_name,
-            vendor_phone=payload.vendor_phone,
-            vendor_gst_or_tax_id=payload.vendor_gst_or_tax_id,
+            vendor_name=restore_pii(payload.vendor_name, pmap) if payload.vendor_name else None,
+            vendor_phone=restore_pii(payload.vendor_phone, pmap) if payload.vendor_phone else None,
+            vendor_gst_or_tax_id=(
+                restore_pii(payload.vendor_gst_or_tax_id, pmap)
+                if payload.vendor_gst_or_tax_id
+                else None
+            ),
+            invoice_number=inv_num_match.group(1).strip() if inv_num_match else None,
             invoice_date=_normalize_date(payload.invoice_date),
-            line_items=payload.line_items,
+            line_items=restored_line_items,
             grand_total=payload.grand_total,
             raw_text=raw_text,
             extraction_source="gemini_llm",

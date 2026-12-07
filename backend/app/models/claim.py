@@ -43,6 +43,37 @@ class Claim(Base):
         String(32),
         nullable=True,
     )
+    currency_code: Mapped[str] = mapped_column(
+        String(8),
+        nullable=False,
+        default="USD",
+        server_default="USD",
+    )
+    region_code: Mapped[str] = mapped_column(
+        String(8),
+        nullable=False,
+        default="US",
+        server_default="US",
+    )
+    fx_snapshot: Mapped[dict[str, object] | None] = mapped_column(
+        JSON().with_variant(JSONB, "postgresql"),
+        nullable=True,
+    )
+    asset_identifier: Mapped[str | None] = mapped_column(
+        String(128),
+        nullable=True,
+        index=True,
+    )
+    requested_evidence_notes: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+    version: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        server_default="1",
+    )
     unified_facts: Mapped[dict[str, object] | None] = mapped_column(
         JSON().with_variant(JSONB, "postgresql"),
         nullable=True,
@@ -175,6 +206,55 @@ class SettlementAuditRecord(Base):
         String(64),
         nullable=False,
         unique=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
+class OutboxEvent(Base):
+    """Transactional outbox record for reliable async Neo4j/Qdrant synchronization."""
+
+    __tablename__ = "outbox_events"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    claim_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("claims.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    event_type: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+    )
+    payload_json: Mapped[dict[str, object]] = mapped_column(
+        JSON().with_variant(JSONB, "postgresql"),
+        nullable=False,
+        default=dict,
+    )
+    status: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="PENDING",
+        server_default="PENDING",
+        index=True,
+    )
+    retry_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+    )
+    last_error: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

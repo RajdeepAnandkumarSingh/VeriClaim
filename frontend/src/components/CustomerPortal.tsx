@@ -10,7 +10,13 @@ import {
   getAllClaims,
   getClaimStatus,
   submitClaim,
+  uploadSupplementalEvidence,
 } from "@/lib/api";
+import {
+  REGION_CURRENCY_OPTIONS,
+  formatCurrency,
+  type RegionCode,
+} from "@/lib/currency";
 import type {
   ClaimDomain,
   ClaimStatusResponse,
@@ -19,7 +25,13 @@ import type {
 
 const DOMAINS: ClaimDomain[] = ["AUTO", "HEALTH", "WARRANTY", "LOGISTICS"];
 
-const TERMINAL_STATUSES = new Set(["COMPLETED", "AWAITING_HUMAN_REVIEW", "FAILED"]);
+const TERMINAL_STATUSES = new Set([
+  "COMPLETED",
+  "AWAITING_HUMAN_REVIEW",
+  "NEEDS_ADDITIONAL_EVIDENCE",
+  "FAILED",
+  "FAILED_MANUAL_TRIAGE",
+]);
 
 export function CustomerPortal() {
   const { user } = useAuth();
@@ -27,11 +39,20 @@ export function CustomerPortal() {
     (user?.claimant_id && user.claimant_id.trim()) || user?.email || "";
 
   const [domain, setDomain] = useState<ClaimDomain>("AUTO");
+  const [regionCode, setRegionCode] = useState<RegionCode>("US");
+  const [currencyCode, setCurrencyCode] = useState("USD");
+  const [assetIdentifier, setAssetIdentifier] = useState("");
   const [policyStartDate, setPolicyStartDate] = useState("2026-01-01");
   const [damagePhoto, setDamagePhoto] = useState<File | null>(null);
   const [invoiceBill, setInvoiceBill] = useState<File | null>(null);
   const [voiceNote, setVoiceNote] = useState<File | null>(null);
   const [policyPdf, setPolicyPdf] = useState<File | null>(null);
+
+  const [suppPhoto, setSuppPhoto] = useState<File | null>(null);
+  const [suppInvoice, setSuppInvoice] = useState<File | null>(null);
+  const [suppVoice, setSuppVoice] = useState<File | null>(null);
+  const [suppPolicy, setSuppPolicy] = useState<File | null>(null);
+  const [uploadingSupp, setUploadingSupp] = useState(false);
 
   const [lookupId, setLookupId] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -106,6 +127,9 @@ export function CustomerPortal() {
 
       const formData = new FormData();
       formData.append("domain", domain);
+      formData.append("region_code", regionCode);
+      formData.append("currency_code", currencyCode);
+      if (assetIdentifier.trim()) formData.append("asset_identifier", assetIdentifier.trim());
       if (lockedClaimantId) formData.append("claimant_id", lockedClaimantId);
       if (policyStartDate.trim()) formData.append("policy_start_date", policyStartDate.trim());
       if (damagePhoto) formData.append("damage_photo", damagePhoto);
@@ -156,6 +180,42 @@ export function CustomerPortal() {
     }
   }
 
+  async function handleSupplementalSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!claimStatus || uploadingSupp) return;
+    if (!suppPhoto && !suppInvoice && !suppVoice && !suppPolicy) {
+      setErrorMsg("Attach at least one supplemental evidence file to upload.");
+      return;
+    }
+    setUploadingSupp(true);
+    setErrorMsg(null);
+    try {
+      const formData = new FormData();
+      if (suppPhoto) formData.append("damage_photo", suppPhoto);
+      if (suppInvoice) formData.append("invoice_bill", suppInvoice);
+      if (suppVoice) formData.append("voice_note", suppVoice);
+      if (suppPolicy) formData.append("policy_pdf", suppPolicy);
+      const updated = await uploadSupplementalEvidence(claimStatus.claim_id, formData);
+      setClaimStatus(updated);
+      setSuppPhoto(null);
+      setSuppInvoice(null);
+      setSuppVoice(null);
+      setSuppPolicy(null);
+      void loadMyClaims();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Failed to upload supplemental evidence.",
+      );
+    } finally {
+      setUploadingSupp(false);
+    }
+  }
+
+  const activeCurrency =
+    claimStatus?.currency_code ??
+    claimStatus?.payout_breakdown?.currency_code ??
+    "USD";
+
   const uploadedTypes = new Set(claimStatus?.artifacts.map((a) => a.artifact_type) ?? []);
   const postSubmitMissing: string[] = [];
   if (claimStatus) {
@@ -186,22 +246,63 @@ export function CustomerPortal() {
         )}
 
         <form onSubmit={handleSubmit}>
+          <div className="grid-2" style={{ gap: "0.75rem" }}>
+            <div className="form-group">
+              <label className="form-label" htmlFor="claim-domain">
+                Claim Domain
+              </label>
+              <select
+                id="claim-domain"
+                className="select"
+                value={domain}
+                onChange={(e) => setDomain(e.target.value as ClaimDomain)}
+              >
+                {DOMAINS.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="form-group">
+              <label className="form-label" htmlFor="region-currency">
+                Region &amp; Currency
+              </label>
+              <select
+                id="region-currency"
+                className="select"
+                value={regionCode}
+                onChange={(e) => {
+                  const selectedRegion = e.target.value as RegionCode;
+                  setRegionCode(selectedRegion);
+                  const matched = REGION_CURRENCY_OPTIONS.find(
+                    (opt) => opt.regionCode === selectedRegion,
+                  );
+                  if (matched) setCurrencyCode(matched.currencyCode);
+                }}
+              >
+                {REGION_CURRENCY_OPTIONS.map((opt) => (
+                  <option key={opt.regionCode} value={opt.regionCode}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
           <div className="form-group">
-            <label className="form-label" htmlFor="claim-domain">
-              Claim Domain
+            <label className="form-label" htmlFor="asset-identifier">
+              Asset / Vehicle / Member ID (Optional)
             </label>
-            <select
-              id="claim-domain"
-              className="select"
-              value={domain}
-              onChange={(e) => setDomain(e.target.value as ClaimDomain)}
-            >
-              {DOMAINS.map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
-            </select>
+            <input
+              id="asset-identifier"
+              type="text"
+              className="input mono"
+              placeholder="e.g. VIN-1HGCM82633A, KA01AB1234, or MEM-9042"
+              value={assetIdentifier}
+              onChange={(e) => setAssetIdentifier(e.target.value)}
+            />
           </div>
 
           <div className="grid-2" style={{ gap: "0.75rem" }}>
@@ -421,11 +522,15 @@ export function CustomerPortal() {
               >
                 <div>
                   <span className="badge badge-domain">{claimStatus.domain}</span>{" "}
+                  <span className="badge badge-domain">
+                    {claimStatus.region_code ?? "US"} &middot; {activeCurrency}
+                  </span>{" "}
                   <span
                     className={`badge ${
                       claimStatus.status === "COMPLETED"
                         ? "badge-clean"
-                        : claimStatus.status === "FAILED"
+                        : claimStatus.status === "FAILED" ||
+                            claimStatus.status === "FAILED_MANUAL_TRIAGE"
                           ? "badge-fraud"
                           : "badge-review"
                     }`}
@@ -447,6 +552,61 @@ export function CustomerPortal() {
                   )}
                 </div>
               </div>
+
+              {claimStatus.status === "NEEDS_ADDITIONAL_EVIDENCE" && (
+                <div className="supplemental-panel" role="region" aria-label="Additional Evidence Requested">
+                  <div className="alert alert-warning" style={{ marginBottom: "0.75rem" }}>
+                    <strong>Adjuster Requested Additional Evidence:</strong>{" "}
+                    {claimStatus.requested_evidence_notes ||
+                      "Please upload the requested supplemental documentation so review can continue."}
+                  </div>
+                  <form onSubmit={handleSupplementalSubmit} className="supplemental-form">
+                    <div className="grid-2" style={{ gap: "0.6rem" }}>
+                      <label className="supplemental-file-label">
+                        <span>Supplemental Photo</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => setSuppPhoto(e.target.files?.[0] ?? null)}
+                        />
+                      </label>
+                      <label className="supplemental-file-label">
+                        <span>Supplemental Invoice / Bill</span>
+                        <input
+                          type="file"
+                          accept=".pdf,image/*"
+                          onChange={(e) => setSuppInvoice(e.target.files?.[0] ?? null)}
+                        />
+                      </label>
+                      <label className="supplemental-file-label">
+                        <span>Supplemental Voice Note</span>
+                        <input
+                          type="file"
+                          accept="audio/*"
+                          onChange={(e) => setSuppVoice(e.target.files?.[0] ?? null)}
+                        />
+                      </label>
+                      <label className="supplemental-file-label">
+                        <span>Updated Policy PDF</span>
+                        <input
+                          type="file"
+                          accept=".pdf"
+                          onChange={(e) => setSuppPolicy(e.target.files?.[0] ?? null)}
+                        />
+                      </label>
+                    </div>
+                    <div style={{ marginTop: "0.65rem", display: "flex", justifyContent: "flex-end" }}>
+                      <button
+                        type="submit"
+                        className="btn btn-primary btn-sm"
+                        disabled={uploadingSupp}
+                      >
+                        {uploadingSupp ? "Uploading & Reprocessing..." : "Upload Supplemental Evidence"}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
 
               {postSubmitMissing.length > 0 && (
                 <div className="alert alert-warning">
@@ -473,7 +633,7 @@ export function CustomerPortal() {
                         <th>Invoice Vendor &amp; Total</th>
                         <td>
                           {claimStatus.unified_facts.invoice_extraction
-                            ? `${claimStatus.unified_facts.invoice_extraction.vendor_name ?? "Unknown"} — $${claimStatus.unified_facts.invoice_extraction.grand_total.toFixed(2)}`
+                            ? `${claimStatus.unified_facts.invoice_extraction.vendor_name ?? "Unknown"} — ${formatCurrency(claimStatus.unified_facts.invoice_extraction.grand_total, activeCurrency)}`
                             : "Pending / Not available"}
                         </td>
                       </tr>
@@ -527,21 +687,45 @@ export function CustomerPortal() {
                       <tr>
                         <th>Claimed Amount</th>
                         <td style={{ textAlign: "right" }}>
-                          ${(claimStatus.payout_breakdown.claimed_amount ?? 0).toFixed(2)}
+                          {formatCurrency(claimStatus.payout_breakdown.claimed_amount ?? 0, activeCurrency)}
                         </td>
                       </tr>
                       <tr>
                         <th>Excluded / Contradicted Items</th>
                         <td style={{ textAlign: "right" }}>
-                          -${(claimStatus.payout_breakdown.excluded_items_total ?? 0).toFixed(2)}
+                          -{formatCurrency(claimStatus.payout_breakdown.excluded_items_total ?? 0, activeCurrency)}
                         </td>
                       </tr>
+                      {(claimStatus.payout_breakdown.sub_limit_reduction ?? 0) > 0 && (
+                        <tr>
+                          <th>Category Sub-Limit Reduction</th>
+                          <td style={{ textAlign: "right" }}>
+                            -{formatCurrency(claimStatus.payout_breakdown.sub_limit_reduction ?? 0, activeCurrency)}
+                          </td>
+                        </tr>
+                      )}
                       <tr>
                         <th>Deductible Applied</th>
                         <td style={{ textAlign: "right" }}>
-                          -${(claimStatus.payout_breakdown.deductible_applied ?? 0).toFixed(2)}
+                          -{formatCurrency(claimStatus.payout_breakdown.deductible_applied ?? 0, activeCurrency)}
                         </td>
                       </tr>
+                      {(claimStatus.payout_breakdown.voluntary_deductible_applied ?? 0) > 0 && (
+                        <tr>
+                          <th>Voluntary Deductible</th>
+                          <td style={{ textAlign: "right" }}>
+                            -{formatCurrency(claimStatus.payout_breakdown.voluntary_deductible_applied ?? 0, activeCurrency)}
+                          </td>
+                        </tr>
+                      )}
+                      {(claimStatus.payout_breakdown.copay_amount ?? 0) > 0 && (
+                        <tr>
+                          <th>Co-pay Applied ({claimStatus.payout_breakdown.copay_pct ?? 0}%)</th>
+                          <td style={{ textAlign: "right" }}>
+                            -{formatCurrency(claimStatus.payout_breakdown.copay_amount ?? 0, activeCurrency)}
+                          </td>
+                        </tr>
+                      )}
                       <tr className="payout-total-row">
                         <th>
                           {claimStatus.status === "COMPLETED"
@@ -549,7 +733,7 @@ export function CustomerPortal() {
                             : "Estimated Payout (Pending Review)"}
                         </th>
                         <td style={{ textAlign: "right", fontSize: "0.98rem" }}>
-                          ${claimStatus.payout_breakdown.approved_payout.toFixed(2)}
+                          {formatCurrency(claimStatus.payout_breakdown.approved_payout, activeCurrency)}
                         </td>
                       </tr>
                     </tbody>

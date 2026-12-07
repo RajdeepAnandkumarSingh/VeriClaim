@@ -1496,3 +1496,46 @@ h4,
 .modal-notice strong {
   color: var(--ink-primary);
 }
+
+/* ── v1.1.0 Multi-Currency, Regionalization & Supplemental Evidence ─── */
+
+.claim-meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  margin-bottom: 1rem;
+}
+
+.badge-neutral {
+  background: var(--bg-pill);
+  color: var(--ink-secondary);
+  border: 1px solid var(--border-hairline);
+}
+
+.supplemental-panel {
+  margin-bottom: 1rem;
+  padding: 0.85rem 0.95rem;
+  border-radius: var(--radius-card);
+  background: rgba(255, 251, 235, 0.72);
+  border: 1px solid var(--amber-100);
+}
+
+.supplemental-file-label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.55rem 0.65rem;
+  border-radius: var(--radius-control);
+  background: var(--bg-surface);
+  border: 1px dashed var(--border-dashed);
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+
+.supplemental-file-label input[type="file"] {
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+}

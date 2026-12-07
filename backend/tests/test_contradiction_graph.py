@@ -7,6 +7,10 @@ from uuid import uuid4
 
 import pymupdf
 import pytest
+from langgraph.checkpoint.memory import MemorySaver
+from PIL import ExifTags, Image
+from qdrant_client import AsyncQdrantClient
+
 from app.core.config import Settings
 from app.models.claim import Claim, EvidenceItem
 from app.schemas.claim import ArtifactType, ClaimDomain, ClaimStatus
@@ -28,6 +32,8 @@ from app.schemas.extraction import (
 from app.services.contradiction_engine import ContradictionEngine
 from app.services.evidence_graph import (
     DETECT_CLAIMANT_COLLUSION_CYPHER,
+    DETECT_DUPLICATE_VENDOR_INVOICE_CYPHER,
+    DETECT_REPEAT_ASSET_CLAIM_CYPHER,
     DETECT_VENDOR_PHONE_COLLUSION_CYPHER,
     DETECT_VENDOR_TAX_COLLUSION_CYPHER,
     DETECT_VENDOR_VELOCITY_CYPHER,
@@ -42,9 +48,6 @@ from app.services.extractors.document_extractor import DocumentExtractor
 from app.services.extractors.vision_extractor import VisionExtractor
 from app.services.policy_rag import PolicyRagService
 from app.workers.tasks import execute_claim_packet_pipeline
-from langgraph.checkpoint.memory import MemorySaver
-from PIL import ExifTags, Image
-from qdrant_client import AsyncQdrantClient
 
 
 def _make_jpeg_with_exif(*, datetime_original: str) -> bytes:
@@ -291,6 +294,61 @@ class _InMemoryNeo4jGraph:
                     }
                 ]
             return []
+
+        if cypher == DETECT_DUPLICATE_VENDOR_INVOICE_CYPHER:
+            inv_num = current.get("invoice_number")
+            vendor = current.get("vendor") or {}
+            if not isinstance(inv_num, str) or not inv_num.strip() or not isinstance(vendor, dict):
+                return []
+            target_inv = inv_num.strip().upper()
+            v_tax = str(vendor.get("gst_or_tax_id") or "").strip().upper()
+            v_name = str(vendor.get("name") or "").strip().lower()
+            related = [
+                oid
+                for oid, node in self.claims.items()
+                if oid != claim_id
+                and str(node.get("invoice_number") or "").strip().upper() == target_inv
+                and isinstance(node.get("vendor"), dict)
+                and (
+                    (
+                        v_tax
+                        and str(node["vendor"].get("gst_or_tax_id") or "").strip().upper() == v_tax  # type: ignore[union-attr]
+                    )
+                    or (
+                        v_name
+                        and str(node["vendor"].get("name") or "").strip().lower() == v_name  # type: ignore[union-attr]
+                    )
+                )
+            ]
+            ident = f"{vendor.get('gst_or_tax_id') or vendor.get('name') or 'vendor'}:{inv_num.strip()}"
+            return (
+                [{"entity_type": "vendor_invoice", "identifier": ident, "related_claim_ids": related}]
+                if related
+                else []
+            )
+
+        if cypher == DETECT_REPEAT_ASSET_CLAIM_CYPHER:
+            asset_id = current.get("asset_identifier")
+            if not isinstance(asset_id, str) or not asset_id.strip():
+                return []
+            target_asset = asset_id.strip().upper()
+            related = [
+                oid
+                for oid, node in self.claims.items()
+                if oid != claim_id
+                and str(node.get("asset_identifier") or "").strip().upper() == target_asset
+            ]
+            return (
+                [
+                    {
+                        "entity_type": "asset_identifier",
+                        "identifier": asset_id.strip(),
+                        "related_claim_ids": related,
+                    }
+                ]
+                if related
+                else []
+            )
 
         raise AssertionError(f"Unexpected Cypher query: {cypher}")
 

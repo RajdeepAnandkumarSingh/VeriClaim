@@ -4,6 +4,8 @@ from uuid import uuid4
 
 import pymupdf
 import pytest
+from PIL import ExifTags, Image
+
 from app.core.config import Settings
 from app.schemas.extraction import (
     DamageSeverity,
@@ -16,7 +18,6 @@ from app.services.extractors import (
     VisionExtractor,
     extract_exif_report,
 )
-from PIL import ExifTags, Image
 
 
 def _make_jpeg_bytes(

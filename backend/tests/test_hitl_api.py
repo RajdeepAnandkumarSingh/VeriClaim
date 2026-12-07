@@ -8,6 +8,13 @@ from uuid import UUID, uuid4
 
 import pymupdf
 import pytest
+from fastapi.routing import APIRoute
+from httpx import ASGITransport, AsyncClient
+from langgraph.checkpoint.memory import MemorySaver
+from PIL import ExifTags, Image
+from pydantic import ValidationError
+from qdrant_client import AsyncQdrantClient
+
 from app.agents.claim_graph import ClaimGraphDependencies, create_claim_graph
 from app.api.claims import get_hitl_graph
 from app.api.claims import router as claims_router
@@ -53,12 +60,6 @@ from app.services.extractors.document_extractor import DocumentExtractor
 from app.services.extractors.vision_extractor import VisionExtractor
 from app.services.policy_rag import PolicyRagService
 from app.workers.tasks import execute_claim_packet_pipeline
-from fastapi.routing import APIRoute
-from httpx import ASGITransport, AsyncClient
-from langgraph.checkpoint.memory import MemorySaver
-from PIL import ExifTags, Image
-from pydantic import ValidationError
-from qdrant_client import AsyncQdrantClient
 
 
 def _make_high_value_jpeg() -> bytes:

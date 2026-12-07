@@ -1,7 +1,7 @@
 # VeriClaim Evaluation Scorecard (PASS)
 
 - **Dataset Version**: `1.0.0` (30 cases)
-- **Generated At (UTC)**: `2026-11-28T20:13:18.539809+00:00`
+- **Generated At (UTC)**: `2026-12-07T19:57:10.191282+00:00`
 - **Quality Gates**: `PASS` (Fraud Recall >= 0.85, Payout MAE <= 1.0)
 
 ## 1. Extraction & OCR Accuracy
@@ -41,10 +41,10 @@ _Scorer Mode: `offline_deterministic`_
 
 | Stage | p50 (ms) | p95 (ms) |
 | --- | ---: | ---: |
-| Extraction (PDF/OCR) | 27.17 | 35.77 |
-| Hybrid RAG + Neo4j | 3.85 | 6.32 |
-| LangGraph Audit | 27.88 | 43.65 |
-| **End-to-End** | **61.97** | **77.10** |
+| Extraction (PDF/OCR) | 10.02 | 14.61 |
+| Hybrid RAG + Neo4j | 1.61 | 2.74 |
+| LangGraph Audit | 9.22 | 14.14 |
+| **End-to-End** | **22.01** | **32.10** |
 
 - **Estimated Cost per Claim**: `$0.002780`
 - **LOCAL_SLM Routing Share**: `40.00%`

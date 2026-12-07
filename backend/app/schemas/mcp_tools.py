@@ -105,6 +105,53 @@ class DeterministicPayoutRequest(BaseModel):
     coverage_cap: float = Field(ge=0.0)
     depreciation_pct: float = Field(ge=0.0, le=100.0)
     excluded_items_total: float = Field(ge=0.0)
+    currency_code: str = "USD"
+    voluntary_deductible: float = Field(default=0.0, ge=0.0)
+    sub_limits: dict[str, float] | None = None
+    category_amounts: dict[str, float] | None = None
+    zero_depreciation: bool = False
+    copay_percent: float = Field(default=0.0, ge=0.0, le=100.0)
+
+
+class DuplicateVendorInvoiceRequest(BaseModel):
+    """Input contract for detecting duplicate (vendor, invoice_number) pairs across claims."""
+
+    model_config = ConfigDict(frozen=True)
+
+    exclude_claim_id: str = Field(min_length=1)
+    invoice_number: str = Field(min_length=1)
+    vendor_name: str | None = None
+    vendor_tax_id: str | None = None
+
+
+class DuplicateVendorInvoiceResponse(BaseModel):
+    """Output contract returned by check_duplicate_vendor_invoice."""
+
+    model_config = ConfigDict(frozen=True)
+
+    invoice_number: str
+    vendor_identifier: str
+    is_duplicate_found: bool
+    matched_claim_ids: list[str] = Field(default_factory=list)
+
+
+class RepeatAssetClaimRequest(BaseModel):
+    """Input contract for checking prior claims linked to the same physical/member asset."""
+
+    model_config = ConfigDict(frozen=True)
+
+    exclude_claim_id: str = Field(min_length=1)
+    asset_identifier: str = Field(min_length=1)
+
+
+class RepeatAssetClaimResponse(BaseModel):
+    """Output contract returned by check_repeat_asset_claim."""
+
+    model_config = ConfigDict(frozen=True)
+
+    asset_identifier: str
+    is_repeat_asset_found: bool
+    prior_claim_ids: list[str] = Field(default_factory=list)
 
 
 class PayoutStepBreakdown(BaseModel):
@@ -125,14 +172,19 @@ class DeterministicPayoutResponse(BaseModel):
     claimed_amount: float = Field(ge=0.0)
     excluded_items_total: float = Field(ge=0.0)
     eligible_after_exclusions: float = Field(ge=0.0)
+    sub_limit_reduction: float = Field(default=0.0, ge=0.0)
     depreciation_pct: float = Field(ge=0.0, le=100.0)
     depreciation_amount: float = Field(ge=0.0)
     after_depreciation: float = Field(ge=0.0)
     deductible_applied: float = Field(ge=0.0)
+    voluntary_deductible_applied: float = Field(default=0.0, ge=0.0)
     after_deductible: float = Field(ge=0.0)
+    copay_pct: float = Field(default=0.0, ge=0.0, le=100.0)
+    copay_amount: float = Field(default=0.0, ge=0.0)
     coverage_cap: float = Field(ge=0.0)
     cap_reduction: float = Field(ge=0.0)
     approved_payout: float = Field(ge=0.0)
+    currency_code: str = "USD"
     calculation_steps: list[PayoutStepBreakdown] = Field(default_factory=list)
 
 

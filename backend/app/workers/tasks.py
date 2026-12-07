@@ -22,6 +22,7 @@ from app.agents.claim_graph import (
 )
 from app.core.config import get_settings
 from app.core.database import worker_session_scope
+from app.core.regional import FXConversionSnapshot
 from app.core.telemetry import record_pipeline_latency
 from app.mcp_servers.claims_forensics_server import (
     check_duplicate_image_hash_impl,
@@ -32,7 +33,7 @@ from app.mcp_servers.payout_ledger_server import (
     calculate_deterministic_payout,
     record_provisional_settlement_impl,
 )
-from app.models.claim import Claim, EvidenceItem
+from app.models.claim import Claim, EvidenceItem, OutboxEvent
 from app.schemas.agent import ClaimInvestigationState, EvidenceInvestigationReport
 from app.schemas.claim import ArtifactType, ClaimProcessingResult, ClaimStatus
 from app.schemas.extraction import (
@@ -281,6 +282,66 @@ def _build_worker_graph_dependencies(
     )
 
 
+async def record_outbox_event(
+    session: AsyncSession,
+    *,
+    claim_id: UUID,
+    event_type: str,
+    payload_json: dict[str, object],
+    status: str = "PENDING",
+    retry_count: int = 0,
+    last_error: str | None = None,
+) -> OutboxEvent:
+    """Append a transactional outbox event inside the active database session."""
+    event = OutboxEvent(
+        claim_id=claim_id,
+        event_type=event_type,
+        payload_json=payload_json,
+        status=status,
+        retry_count=retry_count,
+        last_error=last_error,
+    )
+    session.add(event)
+    return event
+
+
+async def route_poison_pill_to_manual_triage(
+    session: AsyncSession,
+    *,
+    claim: Claim,
+    previous_status: ClaimStatus,
+    transitions: list[ClaimStatus],
+    reason: str,
+    retry_count: int,
+) -> ClaimProcessingResult:
+    """Move a poison-pill claim into FAILED_MANUAL_TRIAGE and record dead-letter outbox event."""
+    claim.status = ClaimStatus.FAILED_MANUAL_TRIAGE
+    claim.version = int(getattr(claim, "version", 1) or 1) + 1
+    transitions.append(ClaimStatus.FAILED_MANUAL_TRIAGE)
+    await record_outbox_event(
+        session,
+        claim_id=claim.id,
+        event_type="POISON_PILL_EXTRACTION",
+        payload_json={
+            "claim_id": str(claim.id),
+            "domain": claim.domain.value,
+            "reason": reason[:500],
+        },
+        status="DEAD_LETTER",
+        retry_count=retry_count,
+        last_error=reason[:1000],
+    )
+    await session.commit()
+    return ClaimProcessingResult(
+        claim_id=claim.id,
+        previous_status=previous_status,
+        status=ClaimStatus.FAILED_MANUAL_TRIAGE,
+        transitions=transitions,
+        requires_human_review=True,
+        warnings=[reason],
+    )
+
+
 async def execute_claim_packet_pipeline(
     claim_id: str,
     *,
@@ -398,6 +459,7 @@ async def execute_claim_packet_pipeline(
                     print(f"EXTRACTION ERROR: {exc!r}", flush=True)
 
             # 4. POLICY_PDF parsing, Policy Hybrid RAG indexing, and clause retrieval
+            qdrant_sync_error: str | None = None
             for policy_item in artifacts_by_type.get(ArtifactType.POLICY_PDF, []):
                 try:
                     policy_bytes = await storage.get_object_bytes(policy_item.object_key)
@@ -423,6 +485,7 @@ async def execute_claim_packet_pipeline(
                     except Exception as rag_exc:
                         if strict_mode:
                             raise
+                        qdrant_sync_error = str(rag_exc)
                         warnings.append(f"Policy RAG indexing/retrieval degraded: {rag_exc}")
                         policy_hits = policy_doc.clauses[:5]
                     break
@@ -431,17 +494,44 @@ async def execute_claim_packet_pipeline(
                         raise
                     warnings.append(f"POLICY_PDF extraction failed: {exc}")
 
+            raw_fx = getattr(claim, "fx_snapshot", None)
+            parsed_fx = FXConversionSnapshot.model_validate(raw_fx) if raw_fx else None
+            claim_currency = getattr(claim, "currency_code", None) or "USD"
+            claim_region = getattr(claim, "region_code", None) or "US"
+            claim_asset_id = getattr(claim, "asset_identifier", None)
+
+            if (
+                len(claim.artifacts) > 0
+                and damage_assessment is None
+                and invoice_extraction is None
+                and voice_transcript is None
+                and not policy_hits
+            ):
+                return await route_poison_pill_to_manual_triage(
+                    session,
+                    claim=claim,
+                    previous_status=previous_status,
+                    transitions=transitions,
+                    reason="; ".join(warnings) or "All artifact extractions failed after max retries.",
+                    retry_count=3,
+                )
+
             unified_facts = UnifiedClaimFacts(
                 claim_id=claim_uuid,
                 damage_assessment=damage_assessment,
                 invoice_extraction=invoice_extraction,
                 voice_transcript=voice_transcript,
                 policy_hits=policy_hits,
+                currency_code=claim_currency,
+                region_code=claim_region,
+                fx_snapshot=parsed_fx,
+                asset_identifier=claim_asset_id,
             )
 
             # 5. Neo4j Universal Evidence Graph ingestion & cross-claim fraud queries
             graph_fraud_report: GraphFraudReport | None = None
             neo4j_available = True
+            neo4j_sync_error: str | None = None
             try:
                 graph_fraud_report = await evidence_graph.ingest_and_analyze(
                     claim_id=str(claim_uuid),
@@ -449,13 +539,30 @@ async def execute_claim_packet_pipeline(
                     status=ClaimStatus.EXTRACTED.value,
                     facts=unified_facts,
                     claimant_id=claim.claimant_id,
+                    asset_identifier=claim_asset_id,
                     image_artifacts=image_artifacts_meta,
                 )
             except Exception as exc:
                 if strict_mode:
                     raise
                 neo4j_available = False
+                neo4j_sync_error = str(exc)
                 warnings.append(f"Neo4j evidence graph analysis skipped: {exc}")
+
+            await record_outbox_event(
+                session,
+                claim_id=claim_uuid,
+                event_type="CLAIM_GRAPH_AND_RAG_SYNC",
+                payload_json={
+                    "claim_id": str(claim_uuid),
+                    "policy_id": resolved_policy_id,
+                    "neo4j_synced": neo4j_available,
+                    "qdrant_synced": qdrant_sync_error is None,
+                },
+                status="COMPLETED" if (neo4j_available and qdrant_sync_error is None) else "PENDING",
+                retry_count=0 if (neo4j_available and qdrant_sync_error is None) else 1,
+                last_error=neo4j_sync_error or qdrant_sync_error,
+            )
 
             # 6. Cross-Modal Contradiction Detection
             contradiction_report: ContradictionReport = detector.evaluate(
@@ -502,6 +609,9 @@ async def execute_claim_packet_pipeline(
                 policy_id=resolved_policy_id,
                 policy_start_date=resolved_policy_start_date,
                 claim_created_at=claim.created_at,
+                currency_code=claim_currency,
+                region_code=claim_region,
+                asset_identifier=claim_asset_id,
                 unified_facts=unified_facts,
                 contradictions=list(contradiction_report.contradictions),
                 policy_hits=policy_hits,

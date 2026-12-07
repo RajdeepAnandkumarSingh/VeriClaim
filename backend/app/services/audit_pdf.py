@@ -9,6 +9,12 @@ from datetime import UTC, datetime
 import pymupdf
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from app.core.regional import (
+    FXConversionSnapshot,
+    format_currency_amount,
+    get_region_profile,
+    normalize_currency_code,
+)
 from app.models.claim import Claim, SettlementAuditRecord
 from app.schemas.agent import (
     AuditTrailEntry,
@@ -311,17 +317,43 @@ def build_claim_audit_packet_pdf(
         else (payout.approved_payout if payout is not None else 0.0)
     )
 
+    currency_code = normalize_currency_code(
+        getattr(claim, "currency_code", None)
+        or (payout.currency_code if payout is not None else None)
+        or (facts.currency_code if facts is not None else None)
+    )
+    region_profile = get_region_profile(
+        getattr(claim, "region_code", None)
+        or (facts.region_code if facts is not None else None)
+    )
+    raw_fx = getattr(claim, "fx_snapshot", None)
+    fx_snapshot: FXConversionSnapshot | None = None
+    if raw_fx is not None:
+        try:
+            fx_snapshot = (
+                raw_fx
+                if isinstance(raw_fx, FXConversionSnapshot)
+                else FXConversionSnapshot.model_validate(raw_fx)
+            )
+        except (ValidationError, ValueError, TypeError):
+            fx_snapshot = None
+    elif facts is not None and facts.fx_snapshot is not None:
+        fx_snapshot = facts.fx_snapshot
+
     canonical_payload = {
         "claim_id": str(claim.id),
         "domain": claim.domain.value,
         "status": claim.status.value,
         "claimant_id": claim.claimant_id,
         "policy_start_date": claim.policy_start_date,
+        "currency_code": currency_code,
+        "region_code": region_profile.region_code,
+        "fx_snapshot": fx_snapshot.model_dump(mode="json") if fx_snapshot else None,
         "fraud_score": round(fraud_score, 4),
         "security_risk_flag": security_risk_flag,
         "security_flags": security_flags,
         "decision_status": decision_label,
-        "approved_payout": round(final_or_est_payout, 2),
+        "approved_payout": round(final_or_est_payout, 3),
         "reviewer_id": reviewer_id,
         "reviewer_notes": reviewer_notes,
         "contradictions": [f.model_dump(mode="json") for f in all_findings],
@@ -344,6 +376,12 @@ def build_claim_audit_packet_pdf(
     writer.add_kv("Lifecycle Status", claim.status.value)
     writer.add_kv("Claimant ID", claim.claimant_id or "Unassigned")
     writer.add_kv("Policy Start Date", claim.policy_start_date or "N/A")
+    writer.add_kv(
+        "Region / Currency",
+        f"{region_profile.region_code} ({region_profile.tax_id_label}, {region_profile.date_order}) / {currency_code}",
+    )
+    if getattr(claim, "asset_identifier", None):
+        writer.add_kv("Asset Identifier", str(claim.asset_identifier))
     writer.add_kv("Generated (UTC)", generated_at.isoformat())
     writer.add_rule()
 
@@ -368,11 +406,14 @@ def build_claim_audit_packet_pdf(
         inv = facts.invoice_extraction
         writer.add_kv(
             "Invoice Vendor & Date",
-            f"{inv.vendor_name or 'Unknown'} | Date: {inv.invoice_date or 'N/A'} | Grand Total: ${inv.grand_total:,.2f}",
+            f"{inv.vendor_name or 'Unknown'} | Date: {inv.invoice_date or 'N/A'} | "
+            f"Grand Total: {format_currency_amount(inv.grand_total, currency_code)}",
         )
         for item in inv.line_items:
             writer.add_wrapped(
-                f"- {item.description} (qty {item.quantity:g} x ${item.unit_price:,.2f} = ${item.total:,.2f})",
+                f"- {item.description} (qty {item.quantity:g} x "
+                f"{format_currency_amount(item.unit_price, currency_code)} = "
+                f"{format_currency_amount(item.total, currency_code)})",
                 indent=12,
                 fontsize=8.5,
             )
@@ -470,12 +511,43 @@ def build_claim_audit_packet_pdf(
         else "Estimated Payout (Pending Review)"
     )
     if payout is not None:
-        writer.add_kv("Claimed Amount", f"${payout.claimed_amount:,.2f}")
-        writer.add_kv("Excluded / Contradicted Items", f"-${payout.excluded_items_total:,.2f}")
-        writer.add_kv("Depreciation Applied", f"-${payout.depreciation_amount:,.2f} ({payout.depreciation_pct:g}%)")
-        writer.add_kv("Deductible Applied", f"-${payout.deductible_applied:,.2f}")
-        writer.add_kv("Coverage Cap", f"${payout.coverage_cap:,.2f}")
-    writer.add_kv(payout_label, f"${final_or_est_payout:,.2f}")
+        writer.add_kv("Claimed Amount", format_currency_amount(payout.claimed_amount, currency_code))
+        writer.add_kv(
+            "Excluded / Contradicted Items",
+            format_currency_amount(-payout.excluded_items_total, currency_code),
+        )
+        if payout.sub_limit_reduction > 0:
+            writer.add_kv(
+                "Sub-Limit Reduction",
+                format_currency_amount(-payout.sub_limit_reduction, currency_code),
+            )
+        writer.add_kv(
+            "Depreciation Applied",
+            f"{format_currency_amount(-payout.depreciation_amount, currency_code)} ({payout.depreciation_pct:g}%)",
+        )
+        writer.add_kv(
+            "Deductible Applied",
+            format_currency_amount(-payout.deductible_applied, currency_code),
+        )
+        if payout.voluntary_deductible_applied > 0:
+            writer.add_kv(
+                "Voluntary Deductible",
+                format_currency_amount(-payout.voluntary_deductible_applied, currency_code),
+            )
+        if payout.copay_amount > 0:
+            writer.add_kv(
+                "Co-pay Applied",
+                f"{format_currency_amount(-payout.copay_amount, currency_code)} ({payout.copay_pct:g}%)",
+            )
+        writer.add_kv("Coverage Cap", format_currency_amount(payout.coverage_cap, currency_code))
+    writer.add_kv(payout_label, format_currency_amount(final_or_est_payout, currency_code))
+    if fx_snapshot is not None:
+        writer.add_kv(
+            "FX Conversion Snapshot",
+            f"{fx_snapshot.from_currency} -> {fx_snapshot.to_currency} @ {fx_snapshot.rate} = "
+            f"{format_currency_amount(fx_snapshot.converted_amount, fx_snapshot.to_currency)} "
+            f"({fx_snapshot.source}, {fx_snapshot.observed_at.strftime('%Y-%m-%d %H:%M UTC')})",
+        )
     writer.add_kv("Adjuster Decision", decision_label)
     writer.add_kv("Reviewer", reviewer_id)
     writer.add_kv("Reviewer / Audit Notes", reviewer_notes)

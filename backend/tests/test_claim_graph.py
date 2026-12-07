@@ -2,6 +2,9 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
+from langgraph.checkpoint.memory import MemorySaver
+from langgraph.types import Command
+
 from app.agents.claim_graph import (
     ClaimGraphDependencies,
     create_claim_graph,
@@ -32,8 +35,6 @@ from app.schemas.mcp_tools import (
     ProvisionalSettlementResponse,
     VendorHistoryResponse,
 )
-from langgraph.checkpoint.memory import MemorySaver
-from langgraph.types import Command
 
 
 def _make_clean_facts(claim_id_uuid, *, claimed_total: float = 1200.0) -> UnifiedClaimFacts:

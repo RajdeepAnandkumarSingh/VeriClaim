@@ -1,12 +1,25 @@
 export type ClaimDomain = "AUTO" | "HEALTH" | "WARRANTY" | "LOGISTICS";
 
+export type RegionCode = "US" | "IN" | "EU" | "UK" | "AE";
+
 export type ClaimStatus =
   | "PENDING"
   | "EXTRACTING"
   | "EXTRACTED"
   | "AWAITING_HUMAN_REVIEW"
+  | "NEEDS_ADDITIONAL_EVIDENCE"
   | "COMPLETED"
-  | "FAILED";
+  | "FAILED"
+  | "FAILED_MANUAL_TRIAGE";
+
+export interface FXConversionSnapshot {
+  from_currency: string;
+  to_currency: string;
+  rate: number | string;
+  converted_amount: number | string;
+  source: string;
+  observed_at: string;
+}
 
 export type ArtifactType =
   | "DAMAGE_PHOTO"
@@ -57,6 +70,7 @@ export interface InvoiceExtraction {
   vendor_name: string | null;
   vendor_phone: string | null;
   vendor_gst_or_tax_id: string | null;
+  invoice_number?: string | null;
   invoice_date: string | null;
   line_items: InvoiceLineItem[];
   grand_total: number;
@@ -89,10 +103,17 @@ export interface DuplicatePhotoMatch {
 }
 
 export interface CollusionSignal {
-  entity_type: "vendor_phone" | "vendor_tax_id" | "claimant";
+  entity_type:
+    | "vendor_phone"
+    | "vendor_tax_id"
+    | "vendor_name"
+    | "claimant"
+    | "vendor_invoice"
+    | "asset_identifier";
   identifier: string;
   related_claim_ids: string[];
   claim_count: number;
+  distinct_claimant_count?: number | null;
 }
 
 export interface GraphFraudReport {
@@ -132,26 +153,44 @@ export interface DeterministicPayoutResponse {
   claimed_amount: number;
   excluded_items_total: number;
   eligible_after_exclusions: number;
+  sub_limit_reduction?: number;
   depreciation_pct: number;
   depreciation_amount: number;
   after_depreciation: number;
   deductible_applied: number;
+  voluntary_deductible_applied?: number;
   after_deductible: number;
+  copay_pct?: number;
+  copay_amount?: number;
   coverage_cap: number;
   cap_reduction: number;
   approved_payout: number;
+  currency_code?: string;
   calculation_steps?: PayoutStepBreakdown[];
 }
 
 export interface EvidenceInvestigationReport {
   claim_id: string;
   domain: ClaimDomain;
-  decision_status: "AUTO_APPROVED" | "HUMAN_APPROVED" | "HUMAN_OVERRIDDEN" | "REJECTED";
+  decision_status:
+    | "AUTO_APPROVED"
+    | "HUMAN_APPROVED"
+    | "HUMAN_OVERRIDDEN"
+    | "REJECTED"
+    | "NEEDS_ADDITIONAL_EVIDENCE";
   approved_payout: number;
   fraud_score: number;
   retrieval_confidence: number;
   requires_human_review: boolean;
-  human_decision: "APPROVED" | "REJECTED" | "OVERRIDDEN" | null;
+  human_decision:
+    | "APPROVED"
+    | "REJECTED"
+    | "OVERRIDDEN"
+    | "NEEDS_ADDITIONAL_EVIDENCE"
+    | null;
+  requested_evidence_notes?: string | null;
+  currency_code?: string;
+  region_code?: string;
   routed_tier?: "LOCAL_SLM" | "FRONTIER_LLM";
   cache_hit?: boolean;
   injection_detected?: boolean;
@@ -168,12 +207,22 @@ export interface ClaimStatusResponse {
   task_id: string | null;
   claimant_id: string | null;
   policy_start_date: string | null;
+  currency_code?: string;
+  region_code?: string;
+  fx_snapshot?: FXConversionSnapshot | null;
+  asset_identifier?: string | null;
+  requested_evidence_notes?: string | null;
+  version?: number;
   artifacts: EvidenceArtifactResponse[];
   unified_facts: {
     damage_assessment: DamageAssessment | null;
     invoice_extraction: InvoiceExtraction | null;
     voice_transcript: VoiceTranscript | null;
     policy_hits: PolicyClauseHit[];
+    currency_code?: string;
+    region_code?: string;
+    fx_snapshot?: FXConversionSnapshot | null;
+    asset_identifier?: string | null;
   } | null;
   contradiction_report: ContradictionReport | null;
   fraud_score: number | null;
@@ -188,6 +237,12 @@ export interface ReviewQueueItem {
   domain: ClaimDomain;
   status: ClaimStatus;
   claimant_id: string | null;
+  currency_code?: string;
+  region_code?: string;
+  fx_snapshot?: FXConversionSnapshot | null;
+  asset_identifier?: string | null;
+  requested_evidence_notes?: string | null;
+  version?: number;
   artifacts: EvidenceArtifactResponse[];
   unified_facts: ClaimStatusResponse["unified_facts"];
   contradictions: ContradictionFinding[];
@@ -204,8 +259,10 @@ export interface ReviewQueueResponse {
 }
 
 export interface AdjusterDecisionRequest {
-  decision: "APPROVED" | "REJECTED" | "OVERRIDDEN";
+  decision: "APPROVED" | "REJECTED" | "OVERRIDDEN" | "NEEDS_ADDITIONAL_EVIDENCE";
   adjusted_amount: number | null;
   reviewer_notes: string;
   reviewer_id?: string;
+  requested_evidence_notes?: string | null;
+  expected_version?: number | null;
 }

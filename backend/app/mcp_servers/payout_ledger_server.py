@@ -2,7 +2,7 @@ import hashlib
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from uuid import uuid4
 
 from mcp.server.mcpserver import MCPServer
@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import worker_session_scope
+from app.core.regional import normalize_currency_code, quantize_currency
 from app.models.claim import Claim, SettlementAuditRecord
 from app.schemas.mcp_tools import (
     DeterministicPayoutRequest,
@@ -31,9 +32,8 @@ class McpDomainError(Exception):
         self.message = message
         self.details = details or {}
 
-_TWO_PLACES = Decimal("0.01")
 _HUNDRED = Decimal(100)
-_ZERO = Decimal("0.00")
+_ZERO = Decimal(0)
 
 mcp = MCPServer("vericlaim-payout-ledger")
 
@@ -49,53 +49,132 @@ def configure_payout_dependencies(
     _override_session_scope = session_scope_factory
 
 
-def _money(value: float | Decimal) -> Decimal:
-    """Convert numeric input to a 2-decimal-place Decimal using ROUND_HALF_UP."""
-    return Decimal(str(value)).quantize(_TWO_PLACES, rounding=ROUND_HALF_UP)
+def _money(value: float | Decimal, currency_code: str = "USD") -> Decimal:
+    """Convert numeric input to an ISO 4217 quantized Decimal using ROUND_HALF_UP."""
+    return quantize_currency(value, currency_code)
 
 
-def calculate_deterministic_payout_impl(
-    request: DeterministicPayoutRequest,
+def _apply_category_sub_limits(
+    eligible: Decimal,
+    *,
+    sub_limits: dict[str, Decimal] | None,
+    category_amounts: dict[str, Decimal] | None,
+    currency_code: str,
+) -> tuple[Decimal, Decimal]:
+    """Clamp eligible line amounts against optional category sub-limits."""
+    if not sub_limits:
+        return eligible, quantize_currency(_ZERO, currency_code)
+
+    normalized_limits = {
+        k.strip().lower(): max(_ZERO, _money(v, currency_code))
+        for k, v in sub_limits.items()
+        if k.strip()
+    }
+    if not normalized_limits:
+        return eligible, quantize_currency(_ZERO, currency_code)
+
+    if category_amounts:
+        raw_cat_sum = _ZERO
+        capped_cat_sum = _ZERO
+        for raw_cat, raw_amt in category_amounts.items():
+            amt = max(_ZERO, _money(raw_amt, currency_code))
+            raw_cat_sum += amt
+            cat_key = raw_cat.strip().lower()
+            limit = normalized_limits.get(cat_key)
+            capped_cat_sum += min(amt, limit) if limit is not None else amt
+        uncategorized_remainder = max(_ZERO, eligible - raw_cat_sum)
+        after_sub_limits = min(eligible, capped_cat_sum + uncategorized_remainder)
+    else:
+        total_sub_limit = sum(normalized_limits.values(), _ZERO)
+        after_sub_limits = min(eligible, total_sub_limit)
+
+    after_sub_limits = quantize_currency(after_sub_limits, currency_code)
+    reduction = max(_ZERO, eligible - after_sub_limits)
+    return after_sub_limits, quantize_currency(reduction, currency_code)
+
+
+def compute_payout_decimal(
+    *,
+    claimed_amount: Decimal,
+    deductible: Decimal,
+    coverage_cap: Decimal,
+    depreciation_pct: Decimal,
+    excluded_items_total: Decimal,
+    currency_code: str = "USD",
+    voluntary_deductible: Decimal = Decimal(0),
+    sub_limits: dict[str, Decimal] | None = None,
+    category_amounts: dict[str, Decimal] | None = None,
+    zero_depreciation: bool = False,
+    copay_percent: Decimal = Decimal(0),
 ) -> DeterministicPayoutResponse:
-    """Compute exact eligible insurance payout using Decimal arithmetic (zero LLM math)."""
-    claimed = _money(request.claimed_amount)
-    excluded_input = _money(request.excluded_items_total)
-    excluded = min(claimed, max(_ZERO, excluded_input))
-    eligible_after_exclusions = max(_ZERO, claimed - excluded)
+    """Pure Python Decimal payout calculator supporting sub-limits, zero-dep, voluntary deductible, and copay."""
+    iso_currency = normalize_currency_code(currency_code)
+    zero = quantize_currency(_ZERO, iso_currency)
 
-    dep_pct = Decimal(str(request.depreciation_pct))
-    depreciation_amount = (eligible_after_exclusions * dep_pct / _HUNDRED).quantize(
-        _TWO_PLACES, rounding=ROUND_HALF_UP
+    claimed = _money(claimed_amount, iso_currency)
+    excluded_input = _money(excluded_items_total, iso_currency)
+    excluded = min(claimed, max(zero, excluded_input))
+    eligible_after_exclusions = max(zero, claimed - excluded)
+
+    eligible_after_sublimits, sub_limit_reduction = _apply_category_sub_limits(
+        eligible_after_exclusions,
+        sub_limits=sub_limits,
+        category_amounts=category_amounts,
+        currency_code=iso_currency,
     )
-    after_depreciation = max(_ZERO, eligible_after_exclusions - depreciation_amount)
 
-    deductible = _money(request.deductible)
-    deductible_applied = min(after_depreciation, max(_ZERO, deductible))
-    after_deductible = max(_ZERO, after_depreciation - deductible_applied)
+    dep_pct = Decimal(0) if zero_depreciation else max(_ZERO, depreciation_pct)
+    depreciation_amount = quantize_currency(
+        eligible_after_sublimits * dep_pct / _HUNDRED,
+        iso_currency,
+    )
+    after_depreciation = max(zero, eligible_after_sublimits - depreciation_amount)
 
-    cap = _money(request.coverage_cap)
-    approved_payout = min(after_deductible, max(_ZERO, cap))
-    cap_reduction = max(_ZERO, after_deductible - approved_payout)
+    compulsory_ded = max(zero, _money(deductible, iso_currency))
+    voluntary_ded = max(zero, _money(voluntary_deductible, iso_currency))
+    deductible_applied = min(after_depreciation, compulsory_ded)
+    after_compulsory = max(zero, after_depreciation - deductible_applied)
+    voluntary_deductible_applied = min(after_compulsory, voluntary_ded)
+    after_deductible = max(zero, after_compulsory - voluntary_deductible_applied)
+
+    copay_pct = min(_HUNDRED, max(_ZERO, copay_percent))
+    if copay_pct > _ZERO:
+        after_copay = quantize_currency(
+            after_deductible * (_HUNDRED - copay_pct) / _HUNDRED,
+            iso_currency,
+        )
+        copay_amount = max(zero, after_deductible - after_copay)
+    else:
+        after_copay = after_deductible
+        copay_amount = zero
+
+    cap = max(zero, _money(coverage_cap, iso_currency))
+    approved_payout = quantize_currency(min(after_copay, cap), iso_currency)
+    cap_reduction = max(zero, after_copay - approved_payout)
 
     steps = [
         PayoutStepBreakdown(
             step="1_deduct_excluded_items",
-            formula=f"{claimed:.2f} - {excluded:.2f}",
+            formula=f"{claimed} - {excluded}",
             amount=float(eligible_after_exclusions),
         ),
         PayoutStepBreakdown(
             step="2_apply_depreciation",
-            formula=f"{eligible_after_exclusions:.2f} - ({eligible_after_exclusions:.2f} * {dep_pct}%)",
+            formula=f"{eligible_after_sublimits} - ({eligible_after_sublimits} * {dep_pct}%)",
             amount=float(after_depreciation),
         ),
         PayoutStepBreakdown(
             step="3_apply_deductible",
-            formula=f"{after_depreciation:.2f} - {deductible_applied:.2f}",
+            formula=(
+                f"{after_depreciation} - ({deductible_applied} + {voluntary_deductible_applied})"
+                if voluntary_ded > zero
+                else f"{after_depreciation} - {deductible_applied}"
+            ),
             amount=float(after_deductible),
         ),
         PayoutStepBreakdown(
             step="4_enforce_coverage_cap",
-            formula=f"min({after_deductible:.2f}, {cap:.2f})",
+            formula=f"min({after_copay}, {cap})",
             amount=float(approved_payout),
         ),
     ]
@@ -104,15 +183,49 @@ def calculate_deterministic_payout_impl(
         claimed_amount=float(claimed),
         excluded_items_total=float(excluded),
         eligible_after_exclusions=float(eligible_after_exclusions),
+        sub_limit_reduction=float(sub_limit_reduction),
         depreciation_pct=float(dep_pct),
         depreciation_amount=float(depreciation_amount),
         after_depreciation=float(after_depreciation),
         deductible_applied=float(deductible_applied),
+        voluntary_deductible_applied=float(voluntary_deductible_applied),
         after_deductible=float(after_deductible),
+        copay_pct=float(copay_pct),
+        copay_amount=float(copay_amount),
         coverage_cap=float(cap),
         cap_reduction=float(cap_reduction),
         approved_payout=float(approved_payout),
+        currency_code=iso_currency,
         calculation_steps=steps,
+    )
+
+
+def calculate_deterministic_payout_impl(
+    request: DeterministicPayoutRequest,
+) -> DeterministicPayoutResponse:
+    """Compute exact eligible insurance payout using Decimal arithmetic (zero LLM math)."""
+    sub_limits_dec = (
+        {k: Decimal(str(v)) for k, v in request.sub_limits.items()}
+        if request.sub_limits is not None
+        else None
+    )
+    category_amounts_dec = (
+        {k: Decimal(str(v)) for k, v in request.category_amounts.items()}
+        if request.category_amounts is not None
+        else None
+    )
+    return compute_payout_decimal(
+        claimed_amount=Decimal(str(request.claimed_amount)),
+        deductible=Decimal(str(request.deductible)),
+        coverage_cap=Decimal(str(request.coverage_cap)),
+        depreciation_pct=Decimal(str(request.depreciation_pct)),
+        excluded_items_total=Decimal(str(request.excluded_items_total)),
+        currency_code=request.currency_code,
+        voluntary_deductible=Decimal(str(request.voluntary_deductible)),
+        sub_limits=sub_limits_dec,
+        category_amounts=category_amounts_dec,
+        zero_depreciation=request.zero_depreciation,
+        copay_percent=Decimal(str(request.copay_percent)),
     )
 
 
@@ -218,6 +331,12 @@ def calculate_deterministic_payout(
     coverage_cap: float,
     depreciation_pct: float,
     excluded_items_total: float,
+    currency_code: str = "USD",
+    voluntary_deductible: float = 0.0,
+    sub_limits: dict[str, float] | None = None,
+    category_amounts: dict[str, float] | None = None,
+    zero_depreciation: bool = False,
+    copay_percent: float = 0.0,
 ) -> dict[str, object]:
     """Compute exact eligible payout in pure Python with step-by-step line-item math."""
     try:
@@ -227,6 +346,12 @@ def calculate_deterministic_payout(
             coverage_cap=coverage_cap,
             depreciation_pct=depreciation_pct,
             excluded_items_total=excluded_items_total,
+            currency_code=currency_code,
+            voluntary_deductible=voluntary_deductible,
+            sub_limits=sub_limits,
+            category_amounts=category_amounts,
+            zero_depreciation=zero_depreciation,
+            copay_percent=copay_percent,
         )
     except ValidationError as exc:
         return McpToolError(

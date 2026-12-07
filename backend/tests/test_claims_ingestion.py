@@ -6,9 +6,15 @@ from typing import Self
 from uuid import uuid4
 
 import aioboto3
-import app.api.claims as claims_api
 import imagehash
 import pytest
+from botocore.exceptions import ClientError
+from fastapi import BackgroundTasks
+from httpx import ASGITransport, AsyncClient
+from PIL import Image
+from sqlalchemy import delete
+
+import app.api.claims as claims_api
 from app.core.config import Settings, get_settings
 from app.core.database import get_session_factory, init_db
 from app.main import app, lifespan
@@ -22,11 +28,6 @@ from app.schemas.claim import (
 )
 from app.services.storage import StorageService, get_storage_service
 from app.workers.tasks import process_claim_packet
-from botocore.exceptions import ClientError
-from fastapi import BackgroundTasks
-from httpx import ASGITransport, AsyncClient
-from PIL import Image
-from sqlalchemy import delete
 
 
 class _FakeS3Body:
@@ -120,9 +121,9 @@ def test_settings_loads_from_env() -> None:
     settings = get_settings()
     assert settings.postgres_db == "vericlaim_db"
     assert settings.postgres_async_dsn.startswith("postgresql+asyncpg://")
-    assert settings.redis_url.startswith("redis://")
+    assert settings.redis_url.startswith(("redis://", "rediss://"))
     assert settings.minio_bucket == "vericlaim-evidence"
-    assert settings.qdrant_url.startswith("http://")
+    assert settings.qdrant_url.startswith(("http://", "https://"))
     assert settings.neo4j_bolt_url.startswith("bolt://")
 
 

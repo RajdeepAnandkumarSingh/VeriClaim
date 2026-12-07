@@ -4,12 +4,15 @@ import { useCallback, useEffect, useState } from "react";
 
 import { useAuth } from "@/context/AuthContext";
 import {
+  ApiError,
   downloadClaimAuditPacket,
   getAllClaims,
   getReviewQueue,
   submitAdjusterReview,
 } from "@/lib/api";
+import { formatCurrency } from "@/lib/currency";
 import type {
+  AdjusterDecisionRequest,
   EvidenceInvestigationReport,
   ReviewQueueItem,
 } from "@/types/claims";
@@ -52,6 +55,7 @@ export function AdjusterWorkbench() {
   const [overrideAmount, setOverrideAmount] = useState("");
   const [reviewerNotes, setReviewerNotes] = useState("");
   const [submittingDecision, setSubmittingDecision] = useState(false);
+  const [conflictMsg, setConflictMsg] = useState<string | null>(null);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [decisionResult, setDecisionResult] =
     useState<EvidenceInvestigationReport | null>(null);
@@ -103,10 +107,11 @@ export function AdjusterWorkbench() {
     visibleClaims[0] ??
     null;
 
-  async function handleDecision(decision: "APPROVED" | "REJECTED" | "OVERRIDDEN") {
+  async function handleDecision(decision: AdjusterDecisionRequest["decision"]) {
     if (!selectedClaim) return;
     setSubmittingDecision(true);
     setErrorMsg(null);
+    setConflictMsg(null);
     setDecisionResult(null);
     try {
       const parsedOverride =
@@ -119,17 +124,34 @@ export function AdjusterWorkbench() {
         setSubmittingDecision(false);
         return;
       }
+      if (decision === "NEEDS_ADDITIONAL_EVIDENCE" && !reviewerNotes.trim()) {
+        setErrorMsg(
+          "Enter instructions in Adjuster Audit Notes specifying what additional evidence is required.",
+        );
+        setSubmittingDecision(false);
+        return;
+      }
 
       const report = await submitAdjusterReview(selectedClaim.claim_id, {
         decision,
         adjusted_amount: parsedOverride,
         reviewer_notes: reviewerNotes.trim() || `Adjuster submitted ${decision}`,
         reviewer_id: user?.email ?? "adjuster-workbench-ui",
+        requested_evidence_notes:
+          decision === "NEEDS_ADDITIONAL_EVIDENCE" ? reviewerNotes.trim() : null,
+        expected_version: selectedClaim.version ?? 1,
       });
       setDecisionResult(report);
       await loadClaims();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to submit decision.");
+      if (err instanceof ApiError && err.status === 409) {
+        setConflictMsg(
+          err.message ||
+            "Claim was modified by another adjuster; refresh and retry.",
+        );
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : "Failed to submit decision.");
+      }
     } finally {
       setSubmittingDecision(false);
     }
@@ -169,6 +191,13 @@ export function AdjusterWorkbench() {
     selectedClaim?.contradiction_report?.graph_fraud_report?.duplicate_photo_matches ?? [];
   const collusionSignals =
     selectedClaim?.contradiction_report?.graph_fraud_report?.collusion_signals ?? [];
+  const selectedCurrency =
+    selectedClaim?.currency_code ??
+    selectedClaim?.payout_breakdown?.currency_code ??
+    "USD";
+  const selectedRegion = selectedClaim?.region_code ?? "US";
+  const activeFxSnapshot =
+    selectedClaim?.fx_snapshot ?? selectedClaim?.unified_facts?.fx_snapshot ?? null;
 
   return (
     <div>
@@ -228,10 +257,42 @@ export function AdjusterWorkbench() {
       </div>
 
       {errorMsg && <div className="alert alert-danger">{errorMsg}</div>}
+      {conflictMsg && (
+        <div
+          className="alert alert-warning"
+          role="alert"
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: "0.75rem",
+            flexWrap: "wrap",
+          }}
+        >
+          <div>
+            <strong>Version Conflict (409 OCC):</strong> {conflictMsg}
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => {
+              setConflictMsg(null);
+              void loadClaims();
+            }}
+          >
+            Reload Latest Claim
+          </button>
+        </div>
+      )}
       {decisionResult && (
         <div className="alert alert-success tabular-nums">
           <strong>Decision Finalized:</strong> {decisionResult.decision_status} — Approved Payout{" "}
-          <strong>${decisionResult.approved_payout.toFixed(2)}</strong>
+          <strong>
+            {formatCurrency(
+              decisionResult.approved_payout,
+              decisionResult.currency_code ?? selectedCurrency,
+            )}
+          </strong>
         </div>
       )}
 
@@ -253,6 +314,7 @@ export function AdjusterWorkbench() {
                   onClick={() => {
                     setSelectedId(item.claim_id);
                     setDecisionResult(null);
+                    setConflictMsg(null);
                   }}
                 >
                   <div
@@ -282,8 +344,11 @@ export function AdjusterWorkbench() {
                   >
                     <span>Risk: {(item.fraud_score * 100).toFixed(0)}%</span>
                     <span>
-                      {item.status === "COMPLETED" ? "Final" : "Est."}: $
-                      {(item.payout_breakdown?.approved_payout ?? 0).toFixed(2)}
+                      {item.status === "COMPLETED" ? "Final" : "Est."}:{" "}
+                      {formatCurrency(
+                        item.payout_breakdown?.approved_payout ?? 0,
+                        item.currency_code ?? item.payout_breakdown?.currency_code ?? "USD",
+                      )}
                     </span>
                   </div>
                 </button>
@@ -323,9 +388,28 @@ export function AdjusterWorkbench() {
                   </button>
                 </div>
               </div>
-              <p className="mono" style={{ margin: "0 0 1rem 0", color: "var(--ink-muted)" }}>
-                Claim ID: {selectedClaim.claim_id}
+              <p className="mono" style={{ margin: "0 0 0.65rem 0", color: "var(--ink-muted)" }}>
+                Claim ID: {selectedClaim.claim_id} &middot; v{selectedClaim.version ?? 1}
               </p>
+              <div className="claim-meta-strip">
+                <span className="badge badge-domain">
+                  Region: {selectedRegion}
+                </span>
+                <span className="badge badge-domain">
+                  Currency: {selectedCurrency}
+                </span>
+                {selectedClaim.asset_identifier && (
+                  <span className="badge badge-neutral mono">
+                    Asset: {selectedClaim.asset_identifier}
+                  </span>
+                )}
+                {activeFxSnapshot && (
+                  <span className="badge badge-quality tabular-nums">
+                    FX {activeFxSnapshot.from_currency} &rarr; {activeFxSnapshot.to_currency} @{" "}
+                    {activeFxSnapshot.rate} ({activeFxSnapshot.source})
+                  </span>
+                )}
+              </div>
 
               <div className="grid-2" style={{ gap: "0.75rem", marginBottom: "1rem" }}>
                 <div className="evidence-subcard">
@@ -398,15 +482,22 @@ export function AdjusterWorkbench() {
                         <tr key={`${li.description}-${idx}`}>
                           <td>{li.description}</td>
                           <td>{li.quantity}</td>
-                          <td style={{ textAlign: "right" }}>${li.unit_price.toFixed(2)}</td>
-                          <td style={{ textAlign: "right" }}>${li.total.toFixed(2)}</td>
+                          <td style={{ textAlign: "right" }}>
+                            {formatCurrency(li.unit_price, selectedCurrency)}
+                          </td>
+                          <td style={{ textAlign: "right" }}>
+                            {formatCurrency(li.total, selectedCurrency)}
+                          </td>
                         </tr>
                       ),
                     )}
                     <tr className="payout-total-row">
                       <th colSpan={3}>Grand Total</th>
                       <th style={{ textAlign: "right" }}>
-                        ${selectedClaim.unified_facts.invoice_extraction.grand_total.toFixed(2)}
+                        {formatCurrency(
+                          selectedClaim.unified_facts.invoice_extraction.grand_total,
+                          selectedCurrency,
+                        )}
                       </th>
                     </tr>
                   </tbody>
@@ -480,7 +571,10 @@ export function AdjusterWorkbench() {
                       : "Estimated Payout (Pending Review)"}
                   </div>
                   <div className="metric-value">
-                    ${(selectedClaim.payout_breakdown?.approved_payout ?? 0).toFixed(2)}
+                    {formatCurrency(
+                      selectedClaim.payout_breakdown?.approved_payout ?? 0,
+                      selectedCurrency,
+                    )}
                   </div>
                 </div>
               </div>
@@ -573,15 +667,25 @@ export function AdjusterWorkbench() {
                       distance <span className="tabular-nums">{m.hamming_distance}</span>)
                     </div>
                   ))}
-                  {collusionSignals.map((sig) => (
-                    <div
-                      key={`${sig.entity_type}-${sig.identifier}`}
-                      style={{ marginTop: "0.3rem" }}
-                    >
-                      Shared Entity Risk Indicator ({sig.entity_type}): {sig.identifier} across{" "}
-                      <span className="tabular-nums">{sig.claim_count}</span> claims
-                    </div>
-                  ))}
+                  {collusionSignals.map((sig) => {
+                    const signalTitle =
+                      sig.entity_type === "vendor_invoice"
+                        ? "DUPLICATE_VENDOR_INVOICE"
+                        : sig.entity_type === "asset_identifier"
+                          ? "REPEAT_ASSET_CLAIM"
+                          : sig.entity_type === "vendor_name"
+                            ? "HIGH_VENDOR_VELOCITY"
+                            : sig.entity_type;
+                    return (
+                      <div
+                        key={`${sig.entity_type}-${sig.identifier}`}
+                        style={{ marginTop: "0.3rem" }}
+                      >
+                        <strong>{signalTitle}</strong>: {sig.identifier} across{" "}
+                        <span className="tabular-nums">{sig.claim_count}</span> claims
+                      </div>
+                    );
+                  })}
                 </div>
               )}
 
@@ -654,6 +758,16 @@ export function AdjusterWorkbench() {
                     onClick={() => void handleDecision("REJECTED")}
                   >
                     Reject Claim
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={
+                      submittingDecision || selectedClaim.status !== "AWAITING_HUMAN_REVIEW"
+                    }
+                    onClick={() => void handleDecision("NEEDS_ADDITIONAL_EVIDENCE")}
+                  >
+                    Request More Info
                   </button>
                 </div>
                 {selectedClaim.status !== "AWAITING_HUMAN_REVIEW" && (

@@ -3,6 +3,8 @@ from collections.abc import Mapping
 from uuid import uuid4
 
 import pytest
+from langgraph.checkpoint.memory import MemorySaver
+
 from app.agents.claim_graph import ClaimGraphDependencies, create_claim_graph
 from app.core.config import Settings
 from app.schemas.agent import ClaimInvestigationState, EvidenceInvestigationReport
@@ -22,7 +24,6 @@ from app.services.routing_cache import (
     SemanticPolicyCache,
     cosine_similarity,
 )
-from langgraph.checkpoint.memory import MemorySaver
 
 
 class _InMemoryAsyncRedis:

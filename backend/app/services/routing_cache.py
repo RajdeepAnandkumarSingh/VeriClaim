@@ -21,6 +21,7 @@ from app.schemas.routing import (
     SemanticCacheEntry,
     SemanticCacheLookupResult,
 )
+from app.security.pii_redactor import redact_pii
 
 logger = logging.getLogger(__name__)
 _CACHE_KEY_PREFIX = "vericlaim:semantic_cache:"
@@ -367,11 +368,12 @@ class ModelRouter:
     async def _categorize_via_vllm(self, line_items: Sequence[str]) -> dict[str, str]:
         """Call OpenAI-compatible vLLM endpoint for fast local SLM line-item categorization."""
         base_url = self._settings.vllm_base_url.rstrip("/")
+        safe_items = [redact_pii(item).redacted_text for item in line_items]
         prompt = (
             "Categorize each claim line item into one of: "
             "SAFETY_SYSTEM, BODY_REPAIR, MECHANICAL, MEDICAL_PROCEDURE, "
             "DIAGNOSTIC, LOGISTICS_FREIGHT, GENERAL_REPAIR. Items: "
-            + ", ".join(line_items)
+            + ", ".join(safe_items)
         )
         payload = {
             "model": self._settings.vllm_model_name,

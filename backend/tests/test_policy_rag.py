@@ -2,9 +2,11 @@ import math
 import re
 from collections.abc import Sequence
 
-import app.services.policy_rag as policy_rag_module
 import pymupdf
 import pytest
+from qdrant_client import AsyncQdrantClient
+
+import app.services.policy_rag as policy_rag_module
 from app.core.config import Settings
 from app.schemas.extraction import PolicyClauseHit
 from app.services.policy_rag import (
@@ -14,7 +16,6 @@ from app.services.policy_rag import (
     retrieve_policy_clauses,
     tokenize_lexical,
 )
-from qdrant_client import AsyncQdrantClient
 
 
 def _make_multipage_policy_pdf() -> bytes:

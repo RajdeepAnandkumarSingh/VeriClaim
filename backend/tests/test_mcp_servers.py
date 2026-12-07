@@ -5,6 +5,7 @@ from typing import Self
 from uuid import UUID, uuid4
 
 import pytest
+
 from app.mcp_servers.claims_forensics_server import (
     LOOKUP_VENDOR_HISTORY_CYPHER,
     check_duplicate_image_hash,

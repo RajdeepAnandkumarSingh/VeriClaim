@@ -78,27 +78,30 @@ const CORE_PILLARS: ReadonlyArray<{
       <>
         Queries shared-entity graphs and perceptual-hash clusters to flag reused
         photos (<code className="modal-code">Hamming distance &lt;= 5</code>),
-        vendor-claimant collusion, 30-day early policy inception claims, and
-        multi-claimant vendor velocity (<code className="modal-code">&gt;= 3</code>{" "}
-        claimants). Separately, an OWASP LLM01{" "}
-        <code className="modal-code">PromptInjectionGuard</code> isolates untrusted
-        evidence in XML delimiters and raises a dedicated Security Review Flag
-        without distorting the fraud score.
+        duplicate vendor invoices, repeat asset claims, vendor-claimant collusion,
+        30-day early policy inception claims, and multi-claimant vendor velocity (
+        <code className="modal-code">&gt;= 3</code> claimants). Separately, a local
+        PII/PHI redactor masks emails, phones, and government IDs before external LLM
+        prompts, while OWASP LLM01 <code className="modal-code">PromptInjectionGuard</code>{" "}
+        raises a dedicated Security Review Flag without distorting fraud risk.
       </>
     ),
   },
   {
     badge: "Pillar 4",
-    title: "MCP Boundaries, Deterministic Payouts & SHA-256 Audit PDF",
+    title: "ISO 4217 Payouts, OCC Concurrency & SHA-256 Audit PDF",
     description: (
       <>
         Enforces auditable <code className="modal-code">MCPServer</code> tool
-        boundaries (<code className="modal-code">claims_forensics_server</code>,{" "}
-        <code className="modal-code">payout_ledger_server</code>) with pure Python{" "}
-        <code className="modal-code">Decimal</code> math, PostgreSQL-checkpointed
-        LangGraph HITL <code className="modal-code">interrupt()</code> workflows,
-        and downloadable SHA-256 tamper-evident Claim Audit &amp; Settlement Packet
-        PDFs.
+        boundaries with pure Python <code className="modal-code">Decimal</code>{" "}
+        ISO 4217 multi-currency math (<code className="modal-code">USD</code>,{" "}
+        <code className="modal-code">INR</code>, <code className="modal-code">EUR</code>,{" "}
+        <code className="modal-code">GBP</code>, <code className="modal-code">AED</code>,{" "}
+        <code className="modal-code">JPY</code>, <code className="modal-code">KWD</code>)
+        and regional profiles (<code className="modal-code">US/IN/EU/UK/AE</code>),
+        PostgreSQL Optimistic Concurrency Control (<code className="modal-code">OCC</code>),
+        supplemental evidence workflows, and downloadable SHA-256 Claim Audit &amp;
+        Settlement Packet PDFs.
       </>
     ),
   },
@@ -111,13 +114,13 @@ const GUARDRAIL_HIGHLIGHTS: ReadonlyArray<{
 }> = [
   {
     badge: "Security & API",
-    title: "Zero-Trust Auth & Idempotency",
+    title: "Zero-Trust Auth, PII Redaction & OCC",
     description: (
       <>
         JWT <code className="modal-code">CLAIMANT</code>/
-        <code className="modal-code">ADJUSTER</code> RBAC, Redis sliding-window
-        rate limiting, and 24h <code className="modal-code">Idempotency-Key</code>{" "}
-        deduplication.
+        <code className="modal-code">ADJUSTER</code> RBAC, local PII/PHI masking,
+        Optimistic Concurrency Control (<code className="modal-code">409 Conflict</code>),
+        and 24h <code className="modal-code">Idempotency-Key</code> deduplication.
       </>
     ),
   },

@@ -48,10 +48,11 @@ class HumanReviewDecision(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    decision: Literal["APPROVED", "REJECTED", "OVERRIDDEN"]
+    decision: Literal["APPROVED", "REJECTED", "OVERRIDDEN", "NEEDS_ADDITIONAL_EVIDENCE"]
     reviewer_id: str = "adjuster-01"
     notes: str = ""
     override_amount: float | None = Field(default=None, ge=0.0)
+    requested_evidence_notes: str | None = None
 
 
 class EvidenceInvestigationReport(BaseModel):
@@ -66,12 +67,21 @@ class EvidenceInvestigationReport(BaseModel):
         "HUMAN_APPROVED",
         "HUMAN_OVERRIDDEN",
         "REJECTED",
+        "NEEDS_ADDITIONAL_EVIDENCE",
     ]
     approved_payout: float = Field(ge=0.0)
     fraud_score: float = Field(ge=0.0, le=1.0)
     retrieval_confidence: float = Field(ge=0.0, le=1.0)
     requires_human_review: bool
-    human_decision: Literal["APPROVED", "REJECTED", "OVERRIDDEN"] | None = None
+    human_decision: Literal[
+        "APPROVED",
+        "REJECTED",
+        "OVERRIDDEN",
+        "NEEDS_ADDITIONAL_EVIDENCE",
+    ] | None = None
+    requested_evidence_notes: str | None = None
+    currency_code: str = "USD"
+    region_code: str = "US"
     routed_tier: ModelTier = "LOCAL_SLM"
     cache_hit: bool = False
     injection_detected: bool = False
@@ -94,6 +104,9 @@ class ClaimInvestigationState(BaseModel):
     policy_id: str = ""
     policy_start_date: str | None = None
     claim_created_at: datetime | None = None
+    currency_code: str = "USD"
+    region_code: str = "US"
+    asset_identifier: str | None = None
     retrieval_query: str = ""
     retry_count: int = Field(default=0, ge=0)
     unified_facts: UnifiedClaimFacts

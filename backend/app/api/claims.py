@@ -22,7 +22,7 @@ from fastapi import (
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -41,7 +41,8 @@ from app.core.guardrails import (
     get_redis_client,
     store_idempotent_claim_response,
 )
-from app.models.claim import Claim, EvidenceItem, SettlementAuditRecord
+from app.core.regional import get_region_profile, normalize_currency_code
+from app.models.claim import Claim, EvidenceItem, OutboxEvent, SettlementAuditRecord
 from app.schemas.agent import (
     AuditTrailEntry,
     EvidenceInvestigationReport,
@@ -126,6 +127,9 @@ async def create_claim(
     settings: Annotated[Settings, Depends(get_settings)],
     claimant_id: Annotated[str | None, Form()] = None,
     policy_start_date: Annotated[str | None, Form()] = None,
+    currency_code: Annotated[str | None, Form()] = None,
+    region_code: Annotated[str | None, Form()] = None,
+    asset_identifier: Annotated[str | None, Form()] = None,
     damage_photo: Annotated[UploadFile | None, File()] = None,
     invoice_bill: Annotated[UploadFile | None, File()] = None,
     voice_note: Annotated[UploadFile | None, File()] = None,
@@ -169,11 +173,23 @@ async def create_claim(
     else:
         bound_claimant_id = claimant_id.strip() if claimant_id and claimant_id.strip() else None
 
+    region_profile = get_region_profile(region_code)
+    resolved_region = region_profile.region_code
+    resolved_currency = normalize_currency_code(
+        currency_code if currency_code and currency_code.strip() else region_profile.default_currency
+    )
+    normalized_asset_id = (
+        asset_identifier.strip() if asset_identifier and asset_identifier.strip() else None
+    )
+
     claim = Claim(
         domain=domain,
         status=ClaimStatus.PENDING,
         claimant_id=bound_claimant_id,
         policy_start_date=policy_start_date.strip() if policy_start_date else None,
+        currency_code=resolved_currency,
+        region_code=resolved_region,
+        asset_identifier=normalized_asset_id,
     )
     session.add(claim)
     await session.flush()
@@ -223,6 +239,21 @@ async def create_claim(
         for stored in uploaded_objects:
             await storage.delete_object(stored.object_key)
         raise
+
+    session.add(
+        OutboxEvent(
+            claim_id=claim.id,
+            event_type="CLAIM_INGESTED_SYNC",
+            payload_json={
+                "claim_id": str(claim.id),
+                "domain": domain.value,
+                "currency_code": resolved_currency,
+                "region_code": resolved_region,
+                "asset_identifier": normalized_asset_id,
+            },
+            status="PENDING",
+        )
+    )
 
     await session.commit()
 
@@ -298,6 +329,12 @@ def _claim_to_status_response(claim: Claim) -> ClaimStatusResponse:
             "task_id": claim.task_id,
             "claimant_id": claim.claimant_id,
             "policy_start_date": claim.policy_start_date,
+            "currency_code": getattr(claim, "currency_code", None) or "USD",
+            "region_code": getattr(claim, "region_code", None) or "US",
+            "fx_snapshot": getattr(claim, "fx_snapshot", None),
+            "asset_identifier": getattr(claim, "asset_identifier", None),
+            "requested_evidence_notes": getattr(claim, "requested_evidence_notes", None),
+            "version": int(getattr(claim, "version", 1) or 1),
             "artifacts": claim.artifacts,
             "unified_facts": claim.unified_facts,
             "contradiction_report": claim.contradiction_report,
@@ -332,6 +369,12 @@ def _claim_to_queue_item(claim: Claim) -> ReviewQueueItem:
         domain=claim.domain,
         status=claim.status,
         claimant_id=claim.claimant_id,
+        currency_code=getattr(claim, "currency_code", None) or "USD",
+        region_code=getattr(claim, "region_code", None) or "US",
+        fx_snapshot=getattr(claim, "fx_snapshot", None),
+        asset_identifier=getattr(claim, "asset_identifier", None),
+        requested_evidence_notes=getattr(claim, "requested_evidence_notes", None),
+        version=int(getattr(claim, "version", 1) or 1),
         artifacts=[],
         unified_facts=facts,
         contradictions=list(contradiction_report.contradictions) if contradiction_report else [],
@@ -402,6 +445,7 @@ def _apply_direct_adjuster_review(
             "HUMAN_APPROVED",
             "HUMAN_OVERRIDDEN",
             "REJECTED",
+            "NEEDS_ADDITIONAL_EVIDENCE",
         ] = "REJECTED"
         final_payout = 0.0
     elif payload.decision == "OVERRIDDEN":
@@ -411,6 +455,9 @@ def _apply_direct_adjuster_review(
             if payload.adjusted_amount is not None
             else provisional_payout
         )
+    elif payload.decision == "NEEDS_ADDITIONAL_EVIDENCE":
+        decision_status = "NEEDS_ADDITIONAL_EVIDENCE"
+        final_payout = provisional_payout
     else:
         decision_status = "HUMAN_APPROVED"
         final_payout = provisional_payout
@@ -524,6 +571,12 @@ def _apply_direct_adjuster_review(
         else (existing_report.get("security_flags") or [])
     )
 
+    requested_notes = (
+        (payload.requested_evidence_notes or payload.reviewer_notes).strip()
+        if payload.decision == "NEEDS_ADDITIONAL_EVIDENCE"
+        else None
+    )
+
     return EvidenceInvestigationReport(
         claim_id=claim.id,
         domain=claim.domain,
@@ -533,6 +586,9 @@ def _apply_direct_adjuster_review(
         retrieval_confidence=retrieval_confidence,
         requires_human_review=True,
         human_decision=payload.decision,
+        requested_evidence_notes=requested_notes,
+        currency_code=getattr(claim, "currency_code", None) or "USD",
+        region_code=getattr(claim, "region_code", None) or "US",
         injection_detected=security_risk_flag,
         security_risk_flag=security_risk_flag,
         security_flags=security_flags,
@@ -579,69 +635,106 @@ async def submit_adjuster_review(
             detail=f"Claim {claim_id} is in status {claim.status.value}, not AWAITING_HUMAN_REVIEW.",
         )
 
-    config = {"configurable": {"thread_id": str(claim_id)}}
-    snapshot = None
-    can_resume_graph = False
-    try:
-        snapshot = await graph.aget_state(config)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning(
-            "LangGraph aget_state failed for claim %s; falling back to direct DB review: %s",
-            claim_id,
-            exc,
+    current_version = int(getattr(claim, "version", 1) or 1)
+    if payload.expected_version is not None and payload.expected_version != current_version:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Claim was modified by another adjuster; refresh and retry",
         )
-    else:
-        snapshot_next = getattr(snapshot, "next", None) if snapshot is not None else None
-        snapshot_values = getattr(snapshot, "values", None) if snapshot is not None else None
-        if snapshot_next and snapshot_values:
-            can_resume_graph = True
-        else:
-            logger.warning(
-                "LangGraph checkpoint missing or has empty next state for claim %s; "
-                "falling back to direct DB review.",
-                claim_id,
-            )
 
     report: EvidenceInvestigationReport | None = None
-    if can_resume_graph:
-        resume_payload = HumanReviewDecision(
-            decision=payload.decision,
-            reviewer_id=payload.reviewer_id or current_user.email,
-            notes=payload.reviewer_notes,
-            override_amount=payload.adjusted_amount,
-        ).model_dump(mode="json")
-
-        try:
-            result = await graph.ainvoke(
-                Command(resume=resume_payload),
-                config=config,
-            )
-            raw_report = result.get("final_report") if isinstance(result, Mapping) else None
-            if raw_report is not None:
-                report = EvidenceInvestigationReport.model_validate(raw_report)
-            else:
-                logger.warning(
-                    "LangGraph resume returned no final_report for claim %s; "
-                    "falling back to direct DB review.",
-                    claim_id,
-                )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning(
-                "LangGraph ainvoke(Command(resume=...)) failed for claim %s; "
-                "falling back to direct DB review: %s",
-                claim_id,
-                exc,
-            )
-
-    if report is None:
+    if payload.decision == "NEEDS_ADDITIONAL_EVIDENCE":
         report = _apply_direct_adjuster_review(
             claim,
             payload=payload,
             reviewer_email=current_user.email,
             session=session,
         )
+    else:
+        config = {"configurable": {"thread_id": str(claim_id)}}
+        snapshot = None
+        can_resume_graph = False
+        try:
+            snapshot = await graph.aget_state(config)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "LangGraph aget_state failed for claim %s; falling back to direct DB review: %s",
+                claim_id,
+                exc,
+            )
+        else:
+            snapshot_next = getattr(snapshot, "next", None) if snapshot is not None else None
+            snapshot_values = getattr(snapshot, "values", None) if snapshot is not None else None
+            if snapshot_next and snapshot_values:
+                can_resume_graph = True
+            else:
+                logger.warning(
+                    "LangGraph checkpoint missing or has empty next state for claim %s; "
+                    "falling back to direct DB review.",
+                    claim_id,
+                )
 
-    claim.status = ClaimStatus.COMPLETED
+        if can_resume_graph:
+            resume_payload = HumanReviewDecision(
+                decision=payload.decision,
+                reviewer_id=payload.reviewer_id or current_user.email,
+                notes=payload.reviewer_notes,
+                override_amount=payload.adjusted_amount,
+            ).model_dump(mode="json")
+
+            try:
+                result = await graph.ainvoke(
+                    Command(resume=resume_payload),
+                    config=config,
+                )
+                raw_report = result.get("final_report") if isinstance(result, Mapping) else None
+                if raw_report is not None:
+                    report = EvidenceInvestigationReport.model_validate(raw_report)
+                else:
+                    logger.warning(
+                        "LangGraph resume returned no final_report for claim %s; "
+                        "falling back to direct DB review.",
+                        claim_id,
+                    )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "LangGraph ainvoke(Command(resume=...)) failed for claim %s; "
+                    "falling back to direct DB review: %s",
+                    claim_id,
+                    exc,
+                )
+
+        if report is None:
+            report = _apply_direct_adjuster_review(
+                claim,
+                payload=payload,
+                reviewer_email=current_user.email,
+                session=session,
+            )
+
+    next_version = current_version + 1
+    if payload.expected_version is not None and isinstance(session, AsyncSession):
+        occ_result = await session.execute(
+            update(Claim)
+            .where(Claim.id == claim_id, Claim.version == payload.expected_version)
+            .values(version=next_version)
+        )
+        if getattr(occ_result, "rowcount", 1) == 0:
+            await session.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Claim was modified by another adjuster; refresh and retry",
+            )
+
+    if payload.decision == "NEEDS_ADDITIONAL_EVIDENCE":
+        claim.status = ClaimStatus.NEEDS_ADDITIONAL_EVIDENCE
+        claim.requested_evidence_notes = (
+            payload.requested_evidence_notes or payload.reviewer_notes
+        ).strip()
+    else:
+        claim.status = ClaimStatus.COMPLETED
+        claim.requested_evidence_notes = None
+    claim.version = next_version
     claim.investigation_report = report.model_dump(mode="json")
     claim.fraud_score = report.fraud_score
     if report.payout_breakdown is not None:
@@ -649,6 +742,143 @@ async def submit_adjuster_review(
     await session.commit()
 
     return report
+
+
+@router.post(
+    "/{claim_id}/evidence",
+    response_model=ClaimStatusResponse,
+)
+async def upload_supplemental_evidence(
+    claim_id: UUID,
+    background_tasks: BackgroundTasks,
+    current_user: Annotated[UserPublic, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    storage: Annotated[StorageService, Depends(get_storage_service)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    damage_photo: Annotated[UploadFile | None, File()] = None,
+    invoice_bill: Annotated[UploadFile | None, File()] = None,
+    voice_note: Annotated[UploadFile | None, File()] = None,
+    policy_pdf: Annotated[UploadFile | None, File()] = None,
+) -> ClaimStatusResponse:
+    """Allow claimants to upload supplemental evidence when a claim needs additional evidence."""
+    claim = await session.scalar(
+        select(Claim)
+        .options(selectinload(Claim.artifacts))
+        .where(Claim.id == claim_id)
+    )
+    if claim is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Claim {claim_id} not found.",
+        )
+    if (
+        current_user.role == UserRole.CLAIMANT
+        and claim.claimant_id != _resolve_claimant_id(current_user)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to modify this claim.",
+        )
+    if claim.status != ClaimStatus.NEEDS_ADDITIONAL_EVIDENCE:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Claim {claim_id} is in status {claim.status.value}; "
+                "supplemental uploads are only permitted in NEEDS_ADDITIONAL_EVIDENCE."
+            ),
+        )
+
+    upload_slots: list[tuple[ArtifactType, UploadFile | None]] = [
+        (ArtifactType.DAMAGE_PHOTO, damage_photo),
+        (ArtifactType.INVOICE_BILL, invoice_bill),
+        (ArtifactType.VOICE_NOTE, voice_note),
+        (ArtifactType.POLICY_PDF, policy_pdf),
+    ]
+    provided_uploads = [
+        (artifact_type, upload)
+        for artifact_type, upload in upload_slots
+        if upload is not None
+    ]
+    if not provided_uploads:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="At least one supplemental evidence artifact must be uploaded.",
+        )
+
+    uploaded_objects: list[StoredArtifactResult] = []
+    try:
+        for artifact_type, upload in provided_uploads:
+            payload_bytes = await upload.read()
+            if not payload_bytes:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail=f"Uploaded {artifact_type.value} file cannot be empty.",
+                )
+            content_type = upload.content_type or "application/octet-stream"
+            filename = upload.filename or f"{artifact_type.value.lower()}.bin"
+            stored = await storage.upload_artifact(
+                claim_id=claim.id,
+                artifact_type=artifact_type,
+                filename=filename,
+                content_type=content_type,
+                data=payload_bytes,
+            )
+            uploaded_objects.append(stored)
+            session.add(
+                EvidenceItem(
+                    claim_id=claim.id,
+                    artifact_type=stored.artifact_type,
+                    original_filename=stored.original_filename,
+                    content_type=stored.content_type,
+                    size_bytes=stored.size_bytes,
+                    bucket=stored.bucket,
+                    object_key=stored.object_key,
+                    sha256_checksum=stored.sha256_checksum,
+                    perceptual_hash=stored.perceptual_hash,
+                )
+            )
+    except ValueError as exc:
+        await session.rollback()
+        for stored in uploaded_objects:
+            await storage.delete_object(stored.object_key)
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+    except Exception:
+        await session.rollback()
+        for stored in uploaded_objects:
+            await storage.delete_object(stored.object_key)
+        raise
+
+    claim.status = ClaimStatus.PENDING
+    claim.version = int(getattr(claim, "version", 1) or 1) + 1
+    session.add(
+        OutboxEvent(
+            claim_id=claim.id,
+            event_type="SUPPLEMENTAL_EVIDENCE_UPLOADED",
+            payload_json={
+                "claim_id": str(claim.id),
+                "uploaded_count": len(uploaded_objects),
+            },
+            status="PENDING",
+        )
+    )
+    await session.commit()
+
+    claim.task_id = await _schedule_claim_processing(
+        claim.id,
+        background_tasks=background_tasks,
+        settings=settings,
+    )
+    await session.commit()
+
+    refreshed = await session.scalar(
+        select(Claim)
+        .options(selectinload(Claim.artifacts))
+        .where(Claim.id == claim.id)
+    )
+    return _claim_to_status_response(refreshed or claim)
 
 
 @router.get(

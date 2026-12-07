@@ -1,7 +1,7 @@
 {
   "dataset_version": "1.0.0",
   "total_cases": 30,
-  "generated_at_utc": "2026-11-28T20:13:18.539809+00:00",
+  "generated_at_utc": "2026-12-07T19:57:10.191282+00:00",
   "extraction": {
     "total_cases": 30,
     "field_precision": 1.0,
@@ -29,14 +29,14 @@
     "payout_mae": 0.0
   },
   "latency_cost": {
-    "extraction_p50_ms": 27.174,
-    "extraction_p95_ms": 35.768,
-    "rag_neo4j_p50_ms": 3.846,
-    "rag_neo4j_p95_ms": 6.318,
-    "langgraph_audit_p50_ms": 27.879,
-    "langgraph_audit_p95_ms": 43.649,
-    "end_to_end_p50_ms": 61.972,
-    "end_to_end_p95_ms": 77.1,
+    "extraction_p50_ms": 10.019,
+    "extraction_p95_ms": 14.611,
+    "rag_neo4j_p50_ms": 1.609,
+    "rag_neo4j_p95_ms": 2.741,
+    "langgraph_audit_p50_ms": 9.22,
+    "langgraph_audit_p95_ms": 14.145,
+    "end_to_end_p50_ms": 22.01,
+    "end_to_end_p95_ms": 32.1,
     "estimated_cost_per_claim_usd": 0.00278,
     "local_slm_share": 0.4
   },

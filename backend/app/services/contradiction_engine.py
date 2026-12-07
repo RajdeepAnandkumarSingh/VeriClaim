@@ -457,6 +457,50 @@ class ContradictionEngine:
                 )
 
             for signal in graph_fraud_report.collusion_signals:
+                if signal.entity_type == "vendor_invoice":
+                    score = 0.88
+                    findings.append(
+                        ContradictionFinding(
+                            contradiction_type=ContradictionType.DUPLICATE_VENDOR_INVOICE,
+                            severity=_score_to_severity(score),
+                            severity_score=score,
+                            title="Duplicate vendor invoice number across claims",
+                            description=(
+                                f"Vendor invoice '{signal.identifier}' appears across "
+                                f"{signal.claim_count} claims ({', '.join(signal.related_claim_ids)})."
+                            ),
+                            modalities=["INVOICE_BILL", "EVIDENCE_GRAPH"],
+                            evidence={
+                                "entity_type": signal.entity_type,
+                                "identifier": signal.identifier,
+                                "related_claim_ids": ", ".join(signal.related_claim_ids),
+                                "claim_count": str(signal.claim_count),
+                            },
+                        )
+                    )
+                    continue
+                if signal.entity_type == "asset_identifier":
+                    score = 0.58
+                    findings.append(
+                        ContradictionFinding(
+                            contradiction_type=ContradictionType.REPEAT_ASSET_CLAIM,
+                            severity=_score_to_severity(score),
+                            severity_score=score,
+                            title="Repeat claim detected for same asset identifier",
+                            description=(
+                                f"Asset identifier '{signal.identifier}' has prior claim history "
+                                f"across {signal.claim_count} claims ({', '.join(signal.related_claim_ids)})."
+                            ),
+                            modalities=["EVIDENCE_GRAPH"],
+                            evidence={
+                                "entity_type": signal.entity_type,
+                                "identifier": signal.identifier,
+                                "related_claim_ids": ", ".join(signal.related_claim_ids),
+                                "claim_count": str(signal.claim_count),
+                            },
+                        )
+                    )
+                    continue
                 if signal.entity_type == "vendor_name":
                     distinct_cnt = signal.distinct_claimant_count or signal.claim_count
                     score = 0.72

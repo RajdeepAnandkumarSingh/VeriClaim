@@ -4,6 +4,7 @@ from uuid import UUID
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
+from app.core.regional import FXConversionSnapshot
 from app.schemas.agent import EvidenceInvestigationReport
 
 # Import shared enums from dedicated module (breaks claim ↔ agent circular import)
@@ -76,6 +77,12 @@ class ClaimStatusResponse(BaseModel):
     task_id: str | None = None
     claimant_id: str | None = None
     policy_start_date: str | None = None
+    currency_code: str = "USD"
+    region_code: str = "US"
+    fx_snapshot: FXConversionSnapshot | None = None
+    asset_identifier: str | None = None
+    requested_evidence_notes: str | None = None
+    version: int = Field(default=1, ge=1)
     artifacts: list[EvidenceArtifactResponse] = Field(default_factory=list)
     unified_facts: UnifiedClaimFacts | None = None
     contradiction_report: ContradictionReport | None = None
@@ -120,10 +127,12 @@ class AdjusterDecisionRequest(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    decision: Literal["APPROVED", "REJECTED", "OVERRIDDEN"]
+    decision: Literal["APPROVED", "REJECTED", "OVERRIDDEN", "NEEDS_ADDITIONAL_EVIDENCE"]
     adjusted_amount: float | None = Field(default=None, ge=0.0)
     reviewer_notes: str = ""
     reviewer_id: str = "adjuster-01"
+    requested_evidence_notes: str | None = None
+    expected_version: int | None = Field(default=None, ge=1)
 
     @model_validator(mode="after")
     def _overridden_requires_amount(self) -> "AdjusterDecisionRequest":
@@ -131,6 +140,14 @@ class AdjusterDecisionRequest(BaseModel):
         if self.decision == "OVERRIDDEN" and self.adjusted_amount is None:
             raise ValueError(
                 "adjusted_amount is required when decision is OVERRIDDEN"
+            )
+        if (
+            self.decision == "NEEDS_ADDITIONAL_EVIDENCE"
+            and not (self.requested_evidence_notes or self.reviewer_notes).strip()
+        ):
+            raise ValueError(
+                "requested_evidence_notes or reviewer_notes is required when "
+                "decision is NEEDS_ADDITIONAL_EVIDENCE"
             )
         return self
 
@@ -144,6 +161,12 @@ class ReviewQueueItem(BaseModel):
     domain: ClaimDomain
     status: ClaimStatus
     claimant_id: str | None = None
+    currency_code: str = "USD"
+    region_code: str = "US"
+    fx_snapshot: FXConversionSnapshot | None = None
+    asset_identifier: str | None = None
+    requested_evidence_notes: str | None = None
+    version: int = Field(default=1, ge=1)
     artifacts: list[EvidenceArtifactResponse] = Field(default_factory=list)
     unified_facts: UnifiedClaimFacts | None = None
     contradictions: list[ContradictionFinding] = Field(default_factory=list)

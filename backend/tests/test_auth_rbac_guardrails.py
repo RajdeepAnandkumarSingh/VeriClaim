@@ -3,9 +3,13 @@ from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
-import app.api.claims as claims_api
 import jwt
 import pytest
+from fastapi import HTTPException
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.sql import Select
+
+import app.api.claims as claims_api
 from app.core.auth import (
     create_access_token,
     decode_access_token,
@@ -28,9 +32,6 @@ from app.schemas.claim import (
 )
 from app.schemas.enums import UserRole
 from app.services.storage import get_storage_service
-from fastapi import HTTPException
-from httpx import ASGITransport, AsyncClient
-from sqlalchemy.sql import Select
 
 
 class _InMemoryRedisGuardrails:

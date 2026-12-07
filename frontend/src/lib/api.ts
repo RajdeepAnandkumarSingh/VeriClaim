@@ -162,6 +162,18 @@ export async function submitClaim(
   return handleJsonResponse<ClaimStatusResponse>(resp);
 }
 
+export async function uploadSupplementalEvidence(
+  claimId: string,
+  formData: FormData,
+): Promise<ClaimStatusResponse> {
+  const resp = await fetch(`${API_BASE_URL}/api/v1/claims/${claimId}/evidence`, {
+    method: "POST",
+    headers: buildAuthHeaders(),
+    body: formData,
+  });
+  return handleJsonResponse<ClaimStatusResponse>(resp);
+}
+
 export async function getClaimStatus(
   claimId: string,
 ): Promise<ClaimStatusResponse> {

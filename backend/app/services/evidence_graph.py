@@ -19,6 +19,8 @@ INGEST_CLAIM_CYPHER = """
 MERGE (c:Claim {claim_id: $claim_id})
 SET c.domain = $domain,
     c.status = $status,
+    c.invoice_number = $invoice_number,
+    c.asset_identifier = $asset_identifier,
     c.created_at = coalesce(c.created_at, $created_at),
     c.updated_at = $created_at
 WITH c
@@ -26,6 +28,12 @@ FOREACH (cl IN CASE WHEN $claimant_id IS NOT NULL AND $claimant_id <> '' THEN [1
     MERGE (claimant:Claimant {claimant_id: $claimant_id})
     ON CREATE SET claimant.created_at = $created_at
     MERGE (c)-[:SUBMITTED_BY]->(claimant)
+)
+WITH c
+FOREACH (a_row IN CASE WHEN $asset_identifier IS NOT NULL AND $asset_identifier <> '' THEN [$asset_identifier] ELSE [] END |
+    MERGE (asset:Asset {asset_identifier: a_row})
+    ON CREATE SET asset.created_at = $created_at
+    MERGE (c)-[:FOR_ASSET]->(asset)
 )
 WITH c
 FOREACH (v_row IN CASE WHEN $vendor IS NOT NULL THEN [$vendor] ELSE [] END |
@@ -137,6 +145,35 @@ RETURN 'vendor_name' AS entity_type,
        size(distinct_claimants) AS distinct_claimant_count
 """
 
+DETECT_DUPLICATE_VENDOR_INVOICE_CYPHER = """
+MATCH (c:Claim {claim_id: $claim_id})-[:BILLED_BY]->(v:Vendor)
+WHERE c.invoice_number IS NOT NULL AND trim(c.invoice_number) <> ''
+MATCH (other:Claim)-[:BILLED_BY]->(v2:Vendor)
+WHERE other.claim_id <> $claim_id
+  AND other.invoice_number IS NOT NULL
+  AND toUpper(trim(other.invoice_number)) = toUpper(trim(c.invoice_number))
+  AND (
+      (v.gst_or_tax_id IS NOT NULL AND trim(v.gst_or_tax_id) <> ''
+       AND toUpper(trim(v2.gst_or_tax_id)) = toUpper(trim(v.gst_or_tax_id)))
+      OR (v.name IS NOT NULL AND trim(v.name) <> ''
+          AND toLower(trim(v2.name)) = toLower(trim(v.name)))
+  )
+RETURN 'vendor_invoice' AS entity_type,
+       coalesce(v.gst_or_tax_id, v.name, v.vendor_key) + ':' + c.invoice_number AS identifier,
+       collect(DISTINCT other.claim_id) AS related_claim_ids
+"""
+
+DETECT_REPEAT_ASSET_CLAIM_CYPHER = """
+MATCH (c:Claim {claim_id: $claim_id})-[:FOR_ASSET]->(asset:Asset)
+WHERE asset.asset_identifier IS NOT NULL AND trim(asset.asset_identifier) <> ''
+MATCH (other:Claim)-[:FOR_ASSET]->(asset2:Asset)
+WHERE other.claim_id <> $claim_id
+  AND toUpper(trim(asset2.asset_identifier)) = toUpper(trim(asset.asset_identifier))
+RETURN 'asset_identifier' AS entity_type,
+       asset.asset_identifier AS identifier,
+       collect(DISTINCT other.claim_id) AS related_claim_ids
+"""
+
 
 class CypherTransactionProtocol(Protocol):
     """Minimal protocol for an async Neo4j transaction."""
@@ -240,9 +277,24 @@ def _build_graph_parameters(
     facts: UnifiedClaimFacts,
     claimant_id: str | None,
     image_artifacts: Sequence[tuple[str, str | None, str]],
+    asset_identifier: str | None = None,
 ) -> tuple[dict[str, object], int, int]:
     """Build parameterized Neo4j ingestion payload plus node/relationship counts."""
     vendor_payload = _build_vendor_payload(facts)
+    invoice_number = (
+        facts.invoice_extraction.invoice_number.strip()
+        if facts.invoice_extraction and facts.invoice_extraction.invoice_number
+        else None
+    )
+    resolved_asset_id = (
+        asset_identifier.strip()
+        if asset_identifier and asset_identifier.strip()
+        else (
+            facts.asset_identifier.strip()
+            if facts.asset_identifier and facts.asset_identifier.strip()
+            else None
+        )
+    )
 
     image_hashes = [
         {
@@ -305,6 +357,7 @@ def _build_graph_parameters(
     nodes_count = (
         1
         + (1 if claimant_id else 0)
+        + (1 if resolved_asset_id else 0)
         + (1 if vendor_payload is not None else 0)
         + len(image_hashes)
         + len(distinct_parts)
@@ -313,6 +366,7 @@ def _build_graph_parameters(
     )
     rels_count = (
         (1 if claimant_id else 0)
+        + (1 if resolved_asset_id else 0)
         + (1 if vendor_payload is not None else 0)
         + len(image_hashes)
         + len(visual_parts)
@@ -327,6 +381,8 @@ def _build_graph_parameters(
         "status": status,
         "created_at": datetime.now(UTC).isoformat(),
         "claimant_id": claimant_id.strip() if claimant_id else None,
+        "invoice_number": invoice_number,
+        "asset_identifier": resolved_asset_id,
         "vendor": vendor_payload,
         "image_hashes": image_hashes,
         "visual_parts": visual_parts,
@@ -370,6 +426,7 @@ class EvidenceGraphService:
         status: str,
         facts: UnifiedClaimFacts,
         claimant_id: str | None = None,
+        asset_identifier: str | None = None,
         image_artifacts: Sequence[tuple[str | None, str | None, str]] = (),
     ) -> tuple[int, int]:
         """Persist a claim and its connected entities/relationships into Neo4j."""
@@ -384,6 +441,7 @@ class EvidenceGraphService:
             status=status,
             facts=facts,
             claimant_id=claimant_id,
+            asset_identifier=asset_identifier,
             image_artifacts=normalized_images,
         )
 
@@ -456,15 +514,27 @@ class EvidenceGraphService:
         return matches
 
     async def detect_collusion(self, *, claim_id: str) -> list[CollusionSignal]:
-        """Run Cypher relationship queries for shared vendor phone/tax ID, claimant, and vendor velocity."""
+        """Run Cypher relationship queries for collusion, velocity, duplicate invoices, and repeat assets."""
         queries: tuple[
-            tuple[Literal["vendor_phone", "vendor_tax_id", "vendor_name", "claimant"], str],
+            tuple[
+                Literal[
+                    "vendor_phone",
+                    "vendor_tax_id",
+                    "vendor_name",
+                    "claimant",
+                    "vendor_invoice",
+                    "asset_identifier",
+                ],
+                str,
+            ],
             ...,
         ] = (
             ("vendor_phone", DETECT_VENDOR_PHONE_COLLUSION_CYPHER),
             ("vendor_tax_id", DETECT_VENDOR_TAX_COLLUSION_CYPHER),
             ("claimant", DETECT_CLAIMANT_COLLUSION_CYPHER),
             ("vendor_name", DETECT_VENDOR_VELOCITY_CYPHER),
+            ("vendor_invoice", DETECT_DUPLICATE_VENDOR_INVOICE_CYPHER),
+            ("asset_identifier", DETECT_REPEAT_ASSET_CLAIM_CYPHER),
         )
 
         async def _read_tx(tx: CypherTransactionProtocol) -> list[CollusionSignal]:
@@ -475,9 +545,10 @@ class EvidenceGraphService:
                     data_fn = getattr(result, "data", None)
                     rows = await data_fn() if callable(data_fn) else []
                 except Exception as exc:
-                    if entity_type == "vendor_name":
+                    if entity_type in {"vendor_name", "vendor_invoice", "asset_identifier"}:
                         logger.warning(
-                            "Neo4j vendor velocity check failed for claim %s; skipping: %s",
+                            "Neo4j %s check failed for claim %s; skipping: %s",
+                            entity_type,
                             claim_id,
                             exc,
                         )
@@ -540,6 +611,7 @@ class EvidenceGraphService:
         status: str,
         facts: UnifiedClaimFacts,
         claimant_id: str | None = None,
+        asset_identifier: str | None = None,
         image_artifacts: Sequence[tuple[str | None, str | None, str]] = (),
         max_hamming_distance: int = 5,
     ) -> GraphFraudReport:
@@ -550,6 +622,7 @@ class EvidenceGraphService:
             status=status,
             facts=facts,
             claimant_id=claimant_id,
+            asset_identifier=asset_identifier,
             image_artifacts=image_artifacts,
         )
 

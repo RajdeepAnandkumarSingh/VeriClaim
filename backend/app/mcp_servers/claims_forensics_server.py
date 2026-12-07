@@ -17,9 +17,13 @@ from app.schemas.claim import ClaimStatus
 from app.schemas.mcp_tools import (
     DuplicateImageHashRequest,
     DuplicateImageHashResponse,
+    DuplicateVendorInvoiceRequest,
+    DuplicateVendorInvoiceResponse,
     ExifTimelineRequest,
     ExifTimelineResponse,
     McpToolError,
+    RepeatAssetClaimRequest,
+    RepeatAssetClaimResponse,
     VendorHistoryRequest,
     VendorHistoryResponse,
 )
@@ -41,6 +45,25 @@ RETURN DISTINCT c.claim_id AS claim_id,
        c.status AS status,
        v.name AS vendor_name,
        cl.claimant_id AS claimant_id
+"""
+
+DUPLICATE_VENDOR_INVOICE_CYPHER = """
+MATCH (c:Claim)-[:BILLED_BY]->(v:Vendor)
+WHERE c.claim_id <> $exclude_claim_id
+  AND c.invoice_number IS NOT NULL
+  AND toUpper(trim(c.invoice_number)) = $invoice_number_upper
+  AND (
+      ($vendor_tax_id_upper <> '' AND toUpper(coalesce(v.gst_or_tax_id, '')) = $vendor_tax_id_upper)
+      OR ($vendor_name_lower <> '' AND toLower(coalesce(v.name, '')) = $vendor_name_lower)
+  )
+RETURN DISTINCT c.claim_id AS matched_claim_id
+"""
+
+REPEAT_ASSET_CLAIM_CYPHER = """
+MATCH (c:Claim)-[:FOR_ASSET]->(a:Asset)
+WHERE c.claim_id <> $exclude_claim_id
+  AND toUpper(trim(a.asset_identifier)) = $asset_identifier_upper
+RETURN DISTINCT c.claim_id AS prior_claim_id
 """
 
 _EXIF_DATE_PREFIX = re.compile(r"^(\d{4})[:\-](\d{2})[:\-](\d{2})")
@@ -218,6 +241,116 @@ async def lookup_vendor_history_impl(
     )
 
 
+async def check_duplicate_vendor_invoice_impl(
+    request: DuplicateVendorInvoiceRequest,
+    *,
+    driver: CypherDriverProtocol | AsyncDriver | None = None,
+) -> DuplicateVendorInvoiceResponse:
+    """Query Neo4j for other claims sharing the same (vendor_name/tax_id, invoice_number)."""
+    inv_num = request.invoice_number.strip()
+    tax_upper = (request.vendor_tax_id or "").strip().upper()
+    name_lower = (request.vendor_name or "").strip().lower()
+    vendor_id = (request.vendor_tax_id or request.vendor_name or "unknown").strip()
+
+    if not inv_num or (not tax_upper and not name_lower):
+        return DuplicateVendorInvoiceResponse(
+            invoice_number=inv_num,
+            vendor_identifier=vendor_id,
+            is_duplicate_found=False,
+            matched_claim_ids=[],
+        )
+
+    active_driver = driver or _override_driver
+    service = EvidenceGraphService(driver=active_driver)
+    rows: list[dict[str, object]] = []
+    try:
+        async def _read_tx(tx: CypherTransactionProtocol) -> list[dict[str, object]]:
+            result = await tx.run(
+                DUPLICATE_VENDOR_INVOICE_CYPHER,
+                {
+                    "exclude_claim_id": request.exclude_claim_id.strip(),
+                    "invoice_number_upper": inv_num.upper(),
+                    "vendor_tax_id_upper": tax_upper,
+                    "vendor_name_lower": name_lower,
+                },
+            )
+            data_fn = getattr(result, "data", None)
+            if callable(data_fn):
+                return [dict(row) for row in await data_fn()]
+            return []
+
+        async with service._driver.session() as neo_session:
+            rows = await neo_session.execute_read(_read_tx)  # type: ignore[assignment]
+    finally:
+        if active_driver is None:
+            await service.close()
+
+    matched_ids = sorted(
+        {
+            str(row.get("matched_claim_id", "")).strip()
+            for row in rows
+            if str(row.get("matched_claim_id", "")).strip()
+        }
+    )
+    return DuplicateVendorInvoiceResponse(
+        invoice_number=inv_num,
+        vendor_identifier=vendor_id,
+        is_duplicate_found=len(matched_ids) > 0,
+        matched_claim_ids=matched_ids,
+    )
+
+
+async def check_repeat_asset_claim_impl(
+    request: RepeatAssetClaimRequest,
+    *,
+    driver: CypherDriverProtocol | AsyncDriver | None = None,
+) -> RepeatAssetClaimResponse:
+    """Query Neo4j for prior claims filed against the same asset_identifier (VIN/reg/member)."""
+    asset_id = request.asset_identifier.strip()
+    if not asset_id:
+        return RepeatAssetClaimResponse(
+            asset_identifier="",
+            is_repeat_asset_found=False,
+            prior_claim_ids=[],
+        )
+
+    active_driver = driver or _override_driver
+    service = EvidenceGraphService(driver=active_driver)
+    rows: list[dict[str, object]] = []
+    try:
+        async def _read_tx(tx: CypherTransactionProtocol) -> list[dict[str, object]]:
+            result = await tx.run(
+                REPEAT_ASSET_CLAIM_CYPHER,
+                {
+                    "exclude_claim_id": request.exclude_claim_id.strip(),
+                    "asset_identifier_upper": asset_id.upper(),
+                },
+            )
+            data_fn = getattr(result, "data", None)
+            if callable(data_fn):
+                return [dict(row) for row in await data_fn()]
+            return []
+
+        async with service._driver.session() as neo_session:
+            rows = await neo_session.execute_read(_read_tx)  # type: ignore[assignment]
+    finally:
+        if active_driver is None:
+            await service.close()
+
+    prior_ids = sorted(
+        {
+            str(row.get("prior_claim_id", "")).strip()
+            for row in rows
+            if str(row.get("prior_claim_id", "")).strip()
+        }
+    )
+    return RepeatAssetClaimResponse(
+        asset_identifier=asset_id,
+        is_repeat_asset_found=len(prior_ids) > 0,
+        prior_claim_ids=prior_ids,
+    )
+
+
 def verify_exif_timeline_impl(
     request: ExifTimelineRequest,
     *,
@@ -340,6 +473,64 @@ def verify_exif_timeline(
         return McpToolError(
             error_code="ERR_MISSING_ARTIFACT",
             message="Invalid or missing timeline/EXIF date input.",
+            details={"error": str(exc)},
+        ).model_dump(mode="json")
+
+
+@mcp.tool()
+async def check_duplicate_vendor_invoice(
+    exclude_claim_id: str,
+    invoice_number: str,
+    vendor_name: str | None = None,
+    vendor_tax_id: str | None = None,
+) -> dict[str, object]:
+    """Query Neo4j for duplicate (vendor, invoice_number) pairs across other claims."""
+    try:
+        request = DuplicateVendorInvoiceRequest(
+            exclude_claim_id=exclude_claim_id,
+            invoice_number=invoice_number,
+            vendor_name=vendor_name,
+            vendor_tax_id=vendor_tax_id,
+        )
+        response = await check_duplicate_vendor_invoice_impl(request)
+        return response.model_dump(mode="json")
+    except ValidationError as exc:
+        return McpToolError(
+            error_code="ERR_MISSING_ARTIFACT",
+            message="Invalid or missing vendor invoice lookup inputs.",
+            details={"error": str(exc)},
+        ).model_dump(mode="json")
+    except (Neo4jError, OSError) as exc:
+        return McpToolError(
+            error_code="ERR_GRAPH_UNAVAILABLE",
+            message="Neo4j evidence graph is unavailable for duplicate vendor invoice lookup.",
+            details={"error": str(exc)},
+        ).model_dump(mode="json")
+
+
+@mcp.tool()
+async def check_repeat_asset_claim(
+    exclude_claim_id: str,
+    asset_identifier: str,
+) -> dict[str, object]:
+    """Query Neo4j for prior claims associated with the same physical or member asset."""
+    try:
+        request = RepeatAssetClaimRequest(
+            exclude_claim_id=exclude_claim_id,
+            asset_identifier=asset_identifier,
+        )
+        response = await check_repeat_asset_claim_impl(request)
+        return response.model_dump(mode="json")
+    except ValidationError as exc:
+        return McpToolError(
+            error_code="ERR_MISSING_ARTIFACT",
+            message="Invalid or missing asset identifier.",
+            details={"error": str(exc)},
+        ).model_dump(mode="json")
+    except (Neo4jError, OSError) as exc:
+        return McpToolError(
+            error_code="ERR_GRAPH_UNAVAILABLE",
+            message="Neo4j evidence graph is unavailable for repeat asset lookup.",
             details={"error": str(exc)},
         ).model_dump(mode="json")
 

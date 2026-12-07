@@ -4,6 +4,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.core.regional import FXConversionSnapshot
+
 
 class DamageSeverity(str, Enum):
     """Standardized severity classification for assessed physical damage."""
@@ -66,6 +68,7 @@ class InvoiceExtraction(BaseModel):
     vendor_name: str | None = None
     vendor_phone: str | None = None
     vendor_gst_or_tax_id: str | None = None
+    invoice_number: str | None = None
     invoice_date: str | None = None
     line_items: list[InvoiceLineItem] = Field(default_factory=list)
     grand_total: float = Field(ge=0.0, default=0.0)
@@ -149,6 +152,10 @@ class UnifiedClaimFacts(BaseModel):
     invoice_extraction: InvoiceExtraction | None = None
     voice_transcript: VoiceTranscript | None = None
     policy_hits: list[PolicyClauseHit] = Field(default_factory=list)
+    currency_code: str = "USD"
+    region_code: str = "US"
+    fx_snapshot: FXConversionSnapshot | None = None
+    asset_identifier: str | None = None
 
 
 class ContradictionType(str, Enum):
@@ -160,6 +167,8 @@ class ContradictionType(str, Enum):
     EVIDENCE_QUALITY_WARNING = "EVIDENCE_QUALITY_WARNING"
     EARLY_POLICY_INCEPTION_CLAIM = "EARLY_POLICY_INCEPTION_CLAIM"
     DUPLICATE_PHOTO_HASH = "DUPLICATE_PHOTO_HASH"
+    DUPLICATE_VENDOR_INVOICE = "DUPLICATE_VENDOR_INVOICE"
+    REPEAT_ASSET_CLAIM = "REPEAT_ASSET_CLAIM"
     VENDOR_CLAIMANT_COLLUSION = "VENDOR_CLAIMANT_COLLUSION"
     HIGH_VENDOR_VELOCITY = "HIGH_VENDOR_VELOCITY"
     PROMPT_INJECTION = "PROMPT_INJECTION"
@@ -191,7 +200,14 @@ class CollusionSignal(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    entity_type: Literal["vendor_phone", "vendor_tax_id", "vendor_name", "claimant"]
+    entity_type: Literal[
+        "vendor_phone",
+        "vendor_tax_id",
+        "vendor_name",
+        "claimant",
+        "vendor_invoice",
+        "asset_identifier",
+    ]
     identifier: str
     related_claim_ids: list[str] = Field(default_factory=list)
     claim_count: int = Field(ge=1)

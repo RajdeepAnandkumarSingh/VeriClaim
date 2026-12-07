@@ -87,13 +87,50 @@ async def init_db(engine: AsyncEngine | None = None) -> None:
                 text("ALTER TYPE claim_status ADD VALUE IF NOT EXISTS 'AWAITING_HUMAN_REVIEW'")
             )
             await conn.execute(
+                text(
+                    "ALTER TYPE claim_status ADD VALUE IF NOT EXISTS 'NEEDS_ADDITIONAL_EVIDENCE'"
+                )
+            )
+            await conn.execute(
                 text("ALTER TYPE claim_status ADD VALUE IF NOT EXISTS 'COMPLETED'")
+            )
+            await conn.execute(
+                text("ALTER TYPE claim_status ADD VALUE IF NOT EXISTS 'FAILED_MANUAL_TRIAGE'")
             )
             await conn.execute(
                 text("ALTER TABLE claims ADD COLUMN IF NOT EXISTS claimant_id VARCHAR(255)")
             )
             await conn.execute(
                 text("ALTER TABLE claims ADD COLUMN IF NOT EXISTS policy_start_date VARCHAR(32)")
+            )
+            await conn.execute(
+                text(
+                    "ALTER TABLE claims ADD COLUMN IF NOT EXISTS "
+                    "currency_code VARCHAR(8) NOT NULL DEFAULT 'USD'"
+                )
+            )
+            await conn.execute(
+                text(
+                    "ALTER TABLE claims ADD COLUMN IF NOT EXISTS "
+                    "region_code VARCHAR(8) NOT NULL DEFAULT 'US'"
+                )
+            )
+            await conn.execute(
+                text("ALTER TABLE claims ADD COLUMN IF NOT EXISTS fx_snapshot JSONB")
+            )
+            await conn.execute(
+                text("ALTER TABLE claims ADD COLUMN IF NOT EXISTS asset_identifier VARCHAR(128)")
+            )
+            await conn.execute(
+                text(
+                    "ALTER TABLE claims ADD COLUMN IF NOT EXISTS requested_evidence_notes TEXT"
+                )
+            )
+            await conn.execute(
+                text(
+                    "ALTER TABLE claims ADD COLUMN IF NOT EXISTS "
+                    "version INTEGER NOT NULL DEFAULT 1"
+                )
             )
             await conn.execute(
                 text("ALTER TABLE claims ADD COLUMN IF NOT EXISTS unified_facts JSONB")
