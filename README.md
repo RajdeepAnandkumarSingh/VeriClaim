@@ -87,18 +87,21 @@ flowchart LR
 
 ---
 
-## 🌍 v1.1.0 Enterprise & Multi-Region Capabilities
+## 🛡️ Enterprise Auditability, Multi-Region & Reliability (v1.2.0)
 
-- **ISO 4217 Multi-Currency & Regionalization (`backend/app/core/regional.py`)**
-  - Enforces minor-unit decimal exponents (`USD`/`INR`/`EUR`/`GBP`/`AED` = 2 decimals, `JPY`/`KRW` = 0, `KWD`/`BHD` = 3) via `ROUND_HALF_UP`, region profiles (`US`, `IN`, `EU`, `UK`, `AE`) for date parsing (`MDY` vs. `DMY`) and tax IDs (`EIN`, `GSTIN`, `VAT`, `TRN`), and immutable `FXConversionSnapshot` records on cross-currency claims and Audit Packet PDFs.
-- **Domain-Accurate Policy Adjudication & Fraud Graph (`v1.1.0`)**
-  - Pure Python `Decimal` math supports category `sub_limits`, `zero_depreciation` riders, compulsory + voluntary deductibles, and percentage `copay_percent`.
-  - Neo4j Relationship & Velocity Fraud Engine adds `DUPLICATE_VENDOR_INVOICE` (`vendor + invoice_number`) and `REPEAT_ASSET_CLAIM` (VIN / registration / member ID) checks alongside perceptual-hash photo reuse (`Hamming <= 5`), 30-day early policy inception, and vendor velocity (`>= 3` claimants).
-  - Supports a `NEEDS_ADDITIONAL_EVIDENCE` adjuster review action allowing claimants to upload supplemental evidence directly onto an existing claim.
-- **Privacy, Concurrency & Distributed Reliability**
-  - **Local PII/PHI Redaction (`backend/app/security/pii_redactor.py`):** Masks emails, phone numbers, SSNs, Aadhaar, PAN, and passport IDs into indexed placeholders (`[EMAIL_1]`, `[PHONE_1]`, `[GOV_ID_1]`) before external LLM inference.
-  - **Optimistic Concurrency Control (`OCC`):** Enforces `Claim.version` checks on `POST /api/v1/claims/{claim_id}/review`, returning `409 Conflict` on stale concurrent adjuster updates.
-  - **Transactional Outbox & Dead-Letter Triage:** Persists `outbox_events` atomically within PostgreSQL claim transactions for Neo4j/Qdrant synchronization and routes poison-pill extraction failures to `FAILED_MANUAL_TRIAGE`.
+* **5-Stage Evidence-to-Decision Trace & Fraud Score Attribution**
+  * Interactive lineage stepper in the Adjuster Workbench and Audit Packet PDF mapping **Uploaded Evidence** → **Extracted Information** → **Verification & Contradictions** → **Recommended Decision** → **Human Adjuster Decision**, paired with additive `fraud_score` weight attribution (`+0.00` fraud weight for non-malicious Missing EXIF warnings and decoupled OWASP LLM01 security flags).
+* **1-Click Cryptographic Audit Verification (`GET /api/v1/claims/{claim_id}/verify-audit`)**
+  * Recomputes the canonical SHA-256 digest over persisted claim facts, payout math, and settlement audit records to verify tamper-evidence directly in the Adjuster Workbench and PyMuPDF Audit Packet PDF.
+* **ISO 4217 Multi-Currency & Regionalization (`backend/app/core/regional.py`)**
+  * Enforces minor-unit decimal exponents (`USD`/`INR`/`EUR`/`GBP`/`AED` = 2 decimals, `JPY`/`KRW` = 0, `KWD`/`BHD` = 3) via `ROUND_HALF_UP`, region profiles (`US`, `IN`, `EU`, `UK`, `AE`) for date order (`MDY` vs. `DMY`) and tax IDs (`EIN`, `GSTIN`, `VAT`, `TRN`), and immutable `FXConversionSnapshot` records.
+* **Domain-Accurate Policy Adjudication & Fraud Graph**
+  * Pure Python `Decimal` payout math supports category `sub_limits`, `zero_depreciation` riders, compulsory + voluntary deductibles, and percentage `copay_percent`.
+  * Neo4j Relationship & Velocity Fraud Engine evaluates `DUPLICATE_VENDOR_INVOICE`, `REPEAT_ASSET_CLAIM`, perceptual-hash photo reuse (`Hamming <= 5`), 30-day early policy inception, and multi-claimant vendor velocity (`>= 3`), alongside a `NEEDS_ADDITIONAL_EVIDENCE` supplemental upload loop.
+* **Privacy, Concurrency & Distributed Reliability**
+  * **Local PII/PHI Redaction (`backend/app/security/pii_redactor.py`):** Masks emails, phone numbers, SSNs, Aadhaar, PAN, and passport IDs into indexed placeholders (`[EMAIL_1]`, `[PHONE_1]`, `[GOV_ID_1]`) prior to external LLM inference.
+  * **Optimistic Concurrency Control (`OCC`):** Enforces `Claim.version` checks on adjuster review mutations, returning `409 Conflict` on stale concurrent updates.
+  * **Transactional Outbox & Dead-Letter Triage:** Persists `outbox_events` atomically inside PostgreSQL claim transactions for Neo4j/Qdrant synchronization and routes poison-pill extraction failures to `FAILED_MANUAL_TRIAGE`.
 
 ---
 
