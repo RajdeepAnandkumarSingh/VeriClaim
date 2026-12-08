@@ -200,6 +200,31 @@ export interface EvidenceInvestigationReport {
   generated_at: string;
 }
 
+export interface FraudScoreComponent {
+  signal: string;
+  label: string;
+  weight_delta: number;
+  category: "ACTUARIAL_RISK" | "EVIDENCE_QUALITY" | "SECURITY_GUARD";
+  detail: string;
+}
+
+export interface DecisionTraceStage {
+  stage_number: number;
+  stage_key: string;
+  title: string;
+  subtitle: string;
+  status: "COMPLETED" | "FLAGGED" | "PENDING" | "SKIPPED";
+  highlights: string[];
+}
+
+export interface AuditVerificationResult {
+  claim_id: string;
+  verified: boolean;
+  sha256_digest: string;
+  algorithm: "SHA-256";
+  verified_at: string;
+}
+
 export interface ClaimStatusResponse {
   claim_id: string;
   domain: ClaimDomain;
@@ -228,6 +253,8 @@ export interface ClaimStatusResponse {
   fraud_score: number | null;
   payout_breakdown: DeterministicPayoutResponse | null;
   investigation_report: EvidenceInvestigationReport | null;
+  decision_trace?: DecisionTraceStage[];
+  fraud_score_breakdown?: FraudScoreComponent[];
   created_at: string;
   updated_at: string;
 }
@@ -249,6 +276,8 @@ export interface ReviewQueueItem {
   contradiction_report: ContradictionReport | null;
   fraud_score: number;
   payout_breakdown: DeterministicPayoutResponse | null;
+  decision_trace?: DecisionTraceStage[];
+  fraud_score_breakdown?: FraudScoreComponent[];
   created_at: string;
   updated_at: string;
 }

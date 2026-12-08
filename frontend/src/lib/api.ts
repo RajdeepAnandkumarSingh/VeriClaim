@@ -6,6 +6,7 @@ import type {
 } from "@/types/auth";
 import type {
   AdjusterDecisionRequest,
+  AuditVerificationResult,
   ClaimStatusResponse,
   EvidenceInvestigationReport,
   ReviewQueueResponse,
@@ -212,6 +213,16 @@ export async function submitAdjusterReview(
     body: JSON.stringify(payload),
   });
   return handleJsonResponse<EvidenceInvestigationReport>(resp);
+}
+
+export async function verifyClaimAudit(
+  claimId: string,
+): Promise<AuditVerificationResult> {
+  const resp = await fetch(`${API_BASE_URL}/api/v1/claims/${claimId}/verify-audit`, {
+    cache: "no-store",
+    headers: buildAuthHeaders(),
+  });
+  return handleJsonResponse<AuditVerificationResult>(resp);
 }
 
 export async function downloadClaimAuditPacket(claimId: string): Promise<void> {

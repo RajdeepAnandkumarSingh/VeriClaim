@@ -53,6 +53,7 @@ from app.schemas.auth import UserPublic
 from app.schemas.claim import (
     AdjusterDecisionRequest,
     ArtifactType,
+    AuditVerificationResponse,
     ClaimDomain,
     ClaimStatus,
     ClaimStatusResponse,
@@ -67,8 +68,16 @@ from app.schemas.mcp_tools import (
     ProvisionalSettlementResponse,
 )
 from app.services.audit_pdf import build_claim_audit_packet_pdf
+from app.services.decision_trace import (
+    build_decision_trace,
+    build_fraud_score_breakdown,
+    verify_claim_audit_digest,
+)
 from app.services.storage import StorageService, get_storage_service
 from app.workers.tasks import process_claim_packet
+
+_build_decision_trace = build_decision_trace
+_build_fraud_score_breakdown = build_fraud_score_breakdown
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/claims", tags=["claims"])
@@ -341,6 +350,8 @@ def _claim_to_status_response(claim: Claim) -> ClaimStatusResponse:
             "fraud_score": claim.fraud_score,
             "payout_breakdown": _parse_payout_breakdown(claim.payout_breakdown),
             "investigation_report": claim.investigation_report,
+            "decision_trace": _build_decision_trace(claim),
+            "fraud_score_breakdown": _build_fraud_score_breakdown(claim),
             "created_at": claim.created_at,
             "updated_at": claim.updated_at,
         }
@@ -935,6 +946,54 @@ async def download_audit_packet(
             "X-Audit-Payload-SHA256": packet.sha256_hash,
         },
     )
+
+
+@router.get(
+    "/{claim_id}/verify-audit",
+    response_model=AuditVerificationResponse,
+)
+async def verify_claim_audit(
+    claim_id: UUID,
+    current_user: Annotated[UserPublic, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> AuditVerificationResponse:
+    """Recompute and verify the canonical SHA-256 audit digest for a persisted claim."""
+    claim = await session.scalar(
+        select(Claim)
+        .options(selectinload(Claim.artifacts))
+        .where(Claim.id == claim_id)
+    )
+    if claim is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Claim {claim_id} not found.",
+        )
+    if (
+        current_user.role == UserRole.CLAIMANT
+        and claim.claimant_id != _resolve_claimant_id(current_user)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to verify this claim audit.",
+        )
+
+    audit_records: list[SettlementAuditRecord] = []
+    try:
+        rows = await session.scalars(
+            select(SettlementAuditRecord)
+            .where(SettlementAuditRecord.claim_id == claim_id)
+            .order_by(SettlementAuditRecord.created_at.asc())
+        )
+        audit_records = [r for r in rows if isinstance(r, SettlementAuditRecord)]
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "Failed to load settlement audit records during verify-audit for %s: %s",
+            claim_id,
+            exc,
+        )
+        audit_records = []
+
+    return verify_claim_audit_digest(claim, audit_records=audit_records)
 
 
 @router.get(

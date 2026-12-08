@@ -162,6 +162,8 @@ def format_currency_amount(
     if quantized < 0:
         sign = "-"
         quantized = abs(quantized)
+    elif quantized == 0:
+        quantized = abs(quantized)
     elif signed and quantized > 0:
         sign = "+"
     return f"{sign}{prefix}{quantized:,.{exponent}f}"

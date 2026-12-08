@@ -30,6 +30,7 @@ from app.schemas.extraction import (
     UnifiedClaimFacts,
 )
 from app.schemas.mcp_tools import DeterministicPayoutResponse
+from app.services.decision_trace import build_decision_trace
 
 
 class GeneratedAuditPacket(BaseModel):
@@ -553,8 +554,20 @@ def build_claim_audit_packet_pdf(
     writer.add_kv("Reviewer / Audit Notes", reviewer_notes)
     writer.add_rule()
 
-    # 6. Integrity Footer
-    writer.add_section_heading("6. Cryptographic Integrity Footer")
+    # 6. 5-Stage Evidence-to-Decision Lineage
+    trace_stages = build_decision_trace(claim)
+    writer.add_section_heading("6. 5-Stage Evidence-to-Decision Lineage")
+    for stage in trace_stages:
+        highlights_summary = "; ".join(stage.highlights[:2]) if stage.highlights else stage.subtitle
+        writer.add_wrapped(
+            f"[{stage.stage_number}] {stage.title} ({stage.status}) | {highlights_summary}",
+            fontsize=8.5,
+            indent=4,
+        )
+    writer.add_rule()
+
+    # 7. Integrity Footer
+    writer.add_section_heading("7. Cryptographic Integrity Footer")
     writer.add_wrapped(
         f"Canonical Audit Payload SHA-256: {sha256_hash}",
         fontname="cour",

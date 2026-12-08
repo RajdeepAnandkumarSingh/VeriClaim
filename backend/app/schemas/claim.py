@@ -21,11 +21,14 @@ from app.schemas.mcp_tools import DeterministicPayoutResponse
 __all__ = [
     "AdjusterDecisionRequest",
     "ArtifactType",
+    "AuditVerificationResponse",
     "ClaimDomain",
     "ClaimProcessingResult",
     "ClaimStatus",
     "ClaimStatusResponse",
+    "DecisionTraceStage",
     "EvidenceArtifactResponse",
+    "FraudScoreComponent",
     "HealthResponse",
     "ReviewQueueItem",
     "ReviewQueueResponse",
@@ -66,6 +69,43 @@ class EvidenceArtifactResponse(BaseModel):
     created_at: datetime
 
 
+class FraudScoreComponent(BaseModel):
+    """Single explainable component contributing to (or isolated from) a claim's fraud score."""
+
+    model_config = ConfigDict(frozen=True)
+
+    signal: str
+    label: str
+    weight_delta: float = Field(ge=0.0, le=1.0)
+    category: Literal["ACTUARIAL_RISK", "EVIDENCE_QUALITY", "SECURITY_GUARD"]
+    detail: str
+
+
+class DecisionTraceStage(BaseModel):
+    """Single stage in the 5-stage Evidence-to-Decision investigation lineage."""
+
+    model_config = ConfigDict(frozen=True)
+
+    stage_number: int = Field(ge=1, le=5)
+    stage_key: str
+    title: str
+    subtitle: str
+    status: Literal["COMPLETED", "FLAGGED", "PENDING", "SKIPPED"]
+    highlights: list[str] = Field(default_factory=list)
+
+
+class AuditVerificationResponse(BaseModel):
+    """Response contract returned by GET /api/v1/claims/{claim_id}/verify-audit."""
+
+    model_config = ConfigDict(frozen=True)
+
+    claim_id: str
+    verified: bool
+    sha256_digest: str = Field(min_length=64, max_length=64)
+    algorithm: Literal["SHA-256"] = "SHA-256"
+    verified_at: datetime
+
+
 class ClaimStatusResponse(BaseModel):
     """API response schema for a claim and its uploaded evidence items."""
 
@@ -89,6 +129,8 @@ class ClaimStatusResponse(BaseModel):
     fraud_score: float | None = Field(default=None, ge=0.0, le=1.0)
     payout_breakdown: DeterministicPayoutResponse | None = None
     investigation_report: EvidenceInvestigationReport | None = None
+    decision_trace: list[DecisionTraceStage] = Field(default_factory=list)
+    fraud_score_breakdown: list[FraudScoreComponent] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 

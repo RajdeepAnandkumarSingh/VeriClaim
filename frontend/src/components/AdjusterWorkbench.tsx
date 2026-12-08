@@ -7,13 +7,19 @@ import {
   ApiError,
   downloadClaimAuditPacket,
   getAllClaims,
+  getClaimStatus,
   getReviewQueue,
   submitAdjusterReview,
+  verifyClaimAudit,
 } from "@/lib/api";
 import { formatCurrency } from "@/lib/currency";
 import type {
   AdjusterDecisionRequest,
+  AuditVerificationResult,
+  ClaimStatusResponse,
+  DecisionTraceStage,
   EvidenceInvestigationReport,
+  FraudScoreComponent,
   ReviewQueueItem,
 } from "@/types/claims";
 
@@ -57,6 +63,11 @@ export function AdjusterWorkbench() {
   const [submittingDecision, setSubmittingDecision] = useState(false);
   const [conflictMsg, setConflictMsg] = useState<string | null>(null);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [selectedDetail, setSelectedDetail] = useState<ClaimStatusResponse | null>(null);
+  const [verifyingAudit, setVerifyingAudit] = useState(false);
+  const [auditVerification, setAuditVerification] =
+    useState<AuditVerificationResult | null>(null);
+  const [activeTraceSection, setActiveTraceSection] = useState<string | null>(null);
   const [decisionResult, setDecisionResult] =
     useState<EvidenceInvestigationReport | null>(null);
 
@@ -106,6 +117,76 @@ export function AdjusterWorkbench() {
     allClaims.find((c) => c.claim_id === selectedId) ??
     visibleClaims[0] ??
     null;
+
+  const activeClaimId = selectedClaim?.claim_id ?? null;
+  const activeClaimUpdatedAt = selectedClaim?.updated_at ?? null;
+
+  useEffect(() => {
+    setAuditVerification(null);
+    setActiveTraceSection(null);
+    if (!activeClaimId) {
+      setSelectedDetail(null);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const detail = await getClaimStatus(activeClaimId);
+        if (!cancelled) {
+          setSelectedDetail(detail);
+        }
+      } catch {
+        if (!cancelled) {
+          setSelectedDetail(null);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeClaimId, activeClaimUpdatedAt]);
+
+  async function handleVerifyAudit(targetClaimId: string) {
+    setVerifyingAudit(true);
+    setErrorMsg(null);
+    try {
+      const result = await verifyClaimAudit(targetClaimId);
+      setAuditVerification(result);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Failed to verify audit SHA-256 integrity.",
+      );
+    } finally {
+      setVerifyingAudit(false);
+    }
+  }
+
+  function resolveTraceSectionId(stageNumber: number): string {
+    switch (stageNumber) {
+      case 1:
+        return "trace-section-evidence";
+      case 2:
+        return "trace-section-extracted";
+      case 3:
+        return "trace-section-contradictions";
+      case 4:
+        return "trace-section-recommended";
+      default:
+        return "trace-section-decision";
+    }
+  }
+
+  function handleTraceStageClick(stageNumber: number) {
+    const sectionId = resolveTraceSectionId(stageNumber);
+    setActiveTraceSection(sectionId);
+    const el = document.getElementById(sectionId);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+    window.setTimeout(() => {
+      setActiveTraceSection((prev) => (prev === sectionId ? null : prev));
+    }, 1800);
+  }
 
   async function handleDecision(decision: AdjusterDecisionRequest["decision"]) {
     if (!selectedClaim) return;
@@ -198,6 +279,92 @@ export function AdjusterWorkbench() {
   const selectedRegion = selectedClaim?.region_code ?? "US";
   const activeFxSnapshot =
     selectedClaim?.fx_snapshot ?? selectedClaim?.unified_facts?.fx_snapshot ?? null;
+
+  const traceStages: DecisionTraceStage[] = (() => {
+    const backendStages = selectedDetail?.decision_trace ?? selectedClaim?.decision_trace;
+    if (backendStages && backendStages.length > 0) {
+      return backendStages;
+    }
+    if (!selectedClaim) return [];
+    const artifactCount = selectedDetail?.artifacts?.length ?? 0;
+    const hasExtracted = Boolean(
+      selectedClaim.unified_facts?.damage_assessment ||
+        selectedClaim.unified_facts?.invoice_extraction ||
+        selectedClaim.unified_facts?.voice_transcript,
+    );
+    const hasFlags =
+      (selectedClaim.contradictions?.length ?? 0) > 0 ||
+      selectedClaim.fraud_score >= 0.45 ||
+      injectionFound;
+    return [
+      {
+        stage_number: 1,
+        stage_key: "uploaded_evidence",
+        title: "Uploaded Evidence",
+        subtitle: "Photo · Invoice · Voice · Policy",
+        status: artifactCount > 0 || hasExtracted ? "COMPLETED" : "PENDING",
+        highlights:
+          artifactCount > 0
+            ? [`${artifactCount} artifact(s) hashed & stored`]
+            : ["Evidence bundle received"],
+      },
+      {
+        stage_number: 2,
+        stage_key: "extracted_information",
+        title: "Extracted Information",
+        subtitle: "OCR · VLM · Transcription",
+        status: hasExtracted ? "COMPLETED" : "PENDING",
+        highlights: hasExtracted
+          ? ["Structured UnifiedClaimFacts ready"]
+          : ["Awaiting multimodal extraction"],
+      },
+      {
+        stage_number: 3,
+        stage_key: "verification_contradictions",
+        title: "Verification & Contradictions",
+        subtitle: "Cross-modal · Policy · Neo4j",
+        status: hasFlags ? "FLAGGED" : hasExtracted ? "COMPLETED" : "PENDING",
+        highlights: [
+          `${fraudContradictions.length} fraud contradiction(s)`,
+          `Fraud score ${(selectedClaim.fraud_score * 100).toFixed(0)}%`,
+        ],
+      },
+      {
+        stage_number: 4,
+        stage_key: "recommended_decision",
+        title: "Recommended Decision",
+        subtitle: "Deterministic Decimal Payout",
+        status: selectedClaim.payout_breakdown ? "COMPLETED" : "PENDING",
+        highlights: selectedClaim.payout_breakdown
+          ? [
+              `Recommended: ${formatCurrency(
+                selectedClaim.payout_breakdown.approved_payout,
+                selectedCurrency,
+              )}`,
+            ]
+          : ["Payout calculation pending"],
+      },
+      {
+        stage_number: 5,
+        stage_key: "human_adjuster_decision",
+        title: "Human Adjuster Decision",
+        subtitle: "HITL Sign-Off & Audit Trail",
+        status:
+          selectedClaim.status === "COMPLETED"
+            ? "COMPLETED"
+            : selectedClaim.status === "NEEDS_ADDITIONAL_EVIDENCE"
+              ? "FLAGGED"
+              : "PENDING",
+        highlights:
+          selectedClaim.status === "COMPLETED"
+            ? ["Completed with adjuster sign-off"]
+            : ["Awaiting adjuster review"],
+      },
+    ];
+  })();
+
+  const fraudAttribution: FraudScoreComponent[] =
+    selectedDetail?.fraud_score_breakdown ?? selectedClaim?.fraud_score_breakdown ?? [];
 
   return (
     <div>
@@ -296,6 +463,62 @@ export function AdjusterWorkbench() {
         </div>
       )}
 
+      {selectedClaim && traceStages.length > 0 && (
+        <section className="card trace-stepper-card" aria-label="Evidence-to-Decision Trace">
+          <div className="trace-stepper-header">
+            <div>
+              <h3 className="card-title" style={{ margin: 0 }}>
+                Evidence-to-Decision Trace
+              </h3>
+              <p className="subtitle" style={{ margin: "0.15rem 0 0 0", fontSize: "0.8rem" }}>
+                Click any stage to jump directly to the supporting evidence, math, or adjuster control.
+              </p>
+            </div>
+            <span className="badge badge-neutral mono">
+              5-Stage Auditable Lineage
+            </span>
+          </div>
+          <div className="trace-stepper-grid">
+            {traceStages.map((stage) => {
+              const stageStatusClass =
+                stage.status === "COMPLETED"
+                  ? "trace-stage-completed"
+                  : stage.status === "FLAGGED"
+                    ? "trace-stage-flagged"
+                    : "trace-stage-pending";
+              const pillStatusClass =
+                stage.status === "COMPLETED"
+                  ? "trace-pill-completed"
+                  : stage.status === "FLAGGED"
+                    ? "trace-pill-flagged"
+                    : "trace-pill-pending";
+              return (
+                <button
+                  key={stage.stage_key}
+                  type="button"
+                  className={`trace-stage-btn ${stageStatusClass}`}
+                  onClick={() => handleTraceStageClick(stage.stage_number)}
+                >
+                  <div className="trace-stage-top">
+                    <span className="trace-stage-num">Stage {stage.stage_number}</span>
+                    <span className={`trace-status-pill ${pillStatusClass}`}>
+                      {stage.status}
+                    </span>
+                  </div>
+                  <div className="trace-stage-title">{stage.title}</div>
+                  <div className="trace-stage-sub">{stage.subtitle}</div>
+                  {stage.highlights.slice(0, 2).map((hl, idx) => (
+                    <div key={`${stage.stage_key}-hl-${idx}`} className="trace-stage-highlight">
+                      &bull; {hl}
+                    </div>
+                  ))}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       <div className="workbench-layout">
         <aside style={{ display: "flex", flexDirection: "column", gap: "0.65rem" }}>
           {loading ? (
@@ -360,7 +583,12 @@ export function AdjusterWorkbench() {
         {selectedClaim && (
           <>
             {/* Column 2: Side-by-Side Extracted Damage vs. Billed Line Items */}
-            <section className="card workbench-inspector-col">
+            <section
+              id="trace-section-evidence"
+              className={`card workbench-inspector-col ${
+                activeTraceSection === "trace-section-evidence" ? "trace-section-active" : ""
+              }`}
+            >
               <div
                 style={{
                   display: "flex",
@@ -386,6 +614,26 @@ export function AdjusterWorkbench() {
                   >
                     {downloadingPdf ? "Preparing PDF..." : "Download Audit Packet (PDF)"}
                   </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={verifyingAudit}
+                    onClick={() => void handleVerifyAudit(selectedClaim.claim_id)}
+                  >
+                    {verifyingAudit ? "Verifying..." : "Verify SHA-256 Integrity"}
+                  </button>
+                  {auditVerification && (
+                    <span
+                      className={`verify-badge ${
+                        auditVerification.verified ? "verify-badge-ok" : "verify-badge-fail"
+                      }`}
+                      title={`Algorithm: ${auditVerification.algorithm} | Digest: ${auditVerification.sha256_digest} | Verified at: ${auditVerification.verified_at}`}
+                    >
+                      {auditVerification.verified ? "VERIFIED" : "MISMATCH"} &bull;{" "}
+                      {auditVerification.algorithm}{" "}
+                      {auditVerification.sha256_digest.slice(0, 12)}...
+                    </span>
+                  )}
                 </div>
               </div>
               <p className="mono" style={{ margin: "0 0 0.65rem 0", color: "var(--ink-muted)" }}>
@@ -403,6 +651,11 @@ export function AdjusterWorkbench() {
                     Asset: {selectedClaim.asset_identifier}
                   </span>
                 )}
+                {selectedDetail && selectedDetail.artifacts.length > 0 && (
+                  <span className="badge badge-neutral tabular-nums">
+                    Artifacts: {selectedDetail.artifacts.length}
+                  </span>
+                )}
                 {activeFxSnapshot && (
                   <span className="badge badge-quality tabular-nums">
                     FX {activeFxSnapshot.from_currency} &rarr; {activeFxSnapshot.to_currency} @{" "}
@@ -411,7 +664,14 @@ export function AdjusterWorkbench() {
                 )}
               </div>
 
-              <div className="grid-2" style={{ gap: "0.75rem", marginBottom: "1rem" }}>
+              <div
+                id="trace-section-extracted"
+                className={
+                  activeTraceSection === "trace-section-extracted" ? "trace-section-active" : ""
+                }
+                style={{ borderRadius: "var(--radius-md)" }}
+              >
+                <div className="grid-2" style={{ gap: "0.75rem", marginBottom: "1rem" }}>
                 <div className="evidence-subcard">
                   <strong style={{ fontSize: "0.82rem", color: "var(--ink-primary)" }}>
                     Visual Damage (VLM + EXIF)
@@ -507,6 +767,7 @@ export function AdjusterWorkbench() {
                   No invoice line items extracted.
                 </p>
               )}
+              </div>
 
               {selectedClaim.unified_facts &&
                 selectedClaim.unified_facts.policy_hits.length > 0 && (
@@ -529,7 +790,14 @@ export function AdjusterWorkbench() {
             </section>
 
             {/* Column 3: Contradictions, Neo4j Indicators, Security & HITL Actions */}
-            <section className="card workbench-decision-col">
+            <section
+              id="trace-section-contradictions"
+              className={`card workbench-decision-col ${
+                activeTraceSection === "trace-section-contradictions"
+                  ? "trace-section-active"
+                  : ""
+              }`}
+            >
               <div
                 style={{
                   display: "flex",
@@ -564,7 +832,14 @@ export function AdjusterWorkbench() {
                     {(selectedClaim.fraud_score * 100).toFixed(0)}%
                   </div>
                 </div>
-                <div className="metric-tile emerald">
+                <div
+                  id="trace-section-recommended"
+                  className={`metric-tile emerald ${
+                    activeTraceSection === "trace-section-recommended"
+                      ? "trace-section-active"
+                      : ""
+                  }`}
+                >
                   <div className="metric-label">
                     {selectedClaim.status === "COMPLETED"
                       ? "Final Approved Payout"
@@ -578,6 +853,41 @@ export function AdjusterWorkbench() {
                   </div>
                 </div>
               </div>
+
+              {fraudAttribution.length > 0 && (
+                <div className="attribution-panel">
+                  <div className="attribution-header">
+                    <span>Fraud Score Attribution</span>
+                    <span className="mono tabular-nums" style={{ fontSize: "0.72rem", color: "var(--ink-muted)" }}>
+                      Total: {(selectedClaim.fraud_score * 100).toFixed(0)}%
+                    </span>
+                  </div>
+                  <div className="attribution-list">
+                    {fraudAttribution.map((item, idx) => {
+                      const catClass =
+                        item.category === "SECURITY_GUARD"
+                          ? "cat-security"
+                          : item.category === "EVIDENCE_QUALITY"
+                            ? "cat-quality"
+                            : "cat-risk";
+                      return (
+                        <div key={`${item.signal}-${idx}`} className="attribution-row" title={item.detail}>
+                          <div className="attribution-left">
+                            <span className={`attribution-cat-pill ${catClass}`}>
+                              {item.category.replace("_", " ")}
+                            </span>
+                            <span className="attribution-label">{item.label}</span>
+                          </div>
+                          <span className="attribution-weight">
+                            {item.weight_delta >= 0 ? "+" : ""}
+                            {item.weight_delta.toFixed(2)}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {injectionFound && (
                 <div className="alert alert-security">
@@ -690,10 +1000,15 @@ export function AdjusterWorkbench() {
               )}
 
               <div
+                id="trace-section-decision"
+                className={
+                  activeTraceSection === "trace-section-decision" ? "trace-section-active" : ""
+                }
                 style={{
                   borderTop: "1px solid var(--border-divider)",
                   paddingTop: "1rem",
                   marginTop: "1rem",
+                  borderRadius: "var(--radius-md)",
                 }}
               >
                 <h4 style={{ fontSize: "0.88rem", margin: "0 0 0.55rem 0" }}>
